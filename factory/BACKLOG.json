@@ -48,8 +48,8 @@
       "retry_count": 0,
       "files_scope": [
         "crates/collab-server/src/main.rs",
-        "crates/collab-server/src/auth.rs",
-        "docs/API_AND_SECURITY.md"
+        "crates/collab-server/src/lib.rs",
+        "crates/collab-server/src/auth.rs"
       ],
       "acceptance_criteria": [
         "Routes scoped to /api/v1/projects, /api/v1/projects/:id, /api/v1/projects/:id/snapshots, and /ws/v1/projects/:id",

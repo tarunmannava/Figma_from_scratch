@@ -126,6 +126,16 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 010 — Prune Markdown Bloat & Enforce Prose Line-Cap Guards
+- **Status**: Ready to commit & push
+- **Goal**: Eliminate duplicate `.md` documentation (`PHASE_0_PLAN.md`, `DB_AND_VERSIONING.md`, `API_AND_SECURITY.md`), trim `AGENTS.md` / `VISION.md` / `.agents/roles/` to lean limits, and enforce line caps + single-log `docs/` rule in `scripts/factory_check.py`.
+- **Verification Run**:
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+- **What Verification Caught & How We Improved**:
+  1. **Prose bloat prevention**: `check_vision_and_backlog` now fails CI if `AGENTS.md > 45` lines, `VISION.md > 60` lines, any `.agents/roles/*.md > 40` lines, or any extra `.md` doc is added under `docs/` besides `EXPERIMENT_LOG.md`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

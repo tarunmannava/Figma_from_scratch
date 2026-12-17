@@ -136,14 +136,40 @@ def check_feature_map() -> tuple[list[str], list[dict[str, Any]]]:
 
 def check_vision_and_backlog(valid_feature_ids: set[str]) -> list[str]:
     errors: list[str] = []
+    agents_path = ROOT / "AGENTS.md"
+    if not agents_path.exists():
+        errors.append("Missing AGENTS.md at repository root")
+    else:
+        line_count = len(agents_path.read_text(encoding="utf-8").splitlines())
+        if line_count > 45:
+            errors.append(f"AGENTS.md has {line_count} lines (max 45): move rules into code/lints instead of prose")
+
     vision_path = ROOT / "VISION.md"
     if not vision_path.exists():
         errors.append("Missing VISION.md at repository root")
+    else:
+        line_count = len(vision_path.read_text(encoding="utf-8").splitlines())
+        if line_count > 60:
+            errors.append(f"VISION.md has {line_count} lines (max 60): keep vision concise")
 
     for role in ("architect.md", "executor.md", "critic.md", "retrospective.md"):
         role_path = ROOT / ".agents" / "roles" / role
         if not role_path.exists():
             errors.append(f"Missing agent role spec: .agents/roles/{role}")
+        else:
+            line_count = len(role_path.read_text(encoding="utf-8").splitlines())
+            if line_count > 40:
+                errors.append(f".agents/roles/{role} has {line_count} lines (max 40)")
+
+    docs_dir = ROOT / "docs"
+    if docs_dir.exists():
+        extra_docs = sorted(
+            p.name for p in docs_dir.glob("*.md") if p.name != "EXPERIMENT_LOG.md"
+        )
+        for name in extra_docs:
+            errors.append(
+                f"Prose bloat: unexpected docs/{name} (encode rules in lints/types, keep only docs/EXPERIMENT_LOG.md)"
+            )
 
     backlog_path = ROOT / "factory" / "BACKLOG.json"
     if not backlog_path.exists():
