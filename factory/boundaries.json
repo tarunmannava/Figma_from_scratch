@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "B01-core-determinism",
+      "description": "canvas-core must remain pure and deterministic (no wall clock, HashMap, async runtime, or browser bindings)",
+      "target_dir": "crates/canvas-core/src",
+      "extensions": [".rs"],
+      "forbidden_substrings": [
+        "SystemTime",
+        "Instant",
+        "HashMap",
+        "HashSet",
+        "thread_rng",
+        "tokio",
+        "axum",
+        "wasm_bindgen",
+        "web_sys",
+        "unsafe "
+      ]
+    },
+    {
+      "id": "B02-rust-no-panic",
+      "description": "All Rust crates forbid unsafe, unwrap(), expect(), and panic!()",
+      "target_dir": "crates",
+      "extensions": [".rs"],
+      "forbidden_substrings": [
+        ".unwrap(",
+        ".expect(",
+        "panic!(",
+        "todo!(",
+        "unimplemented!("
+      ]
+    },
+    {
+      "id": "B03-core-cargo-deps",
+      "description": "canvas-core Cargo.toml must not depend on tokio, axum, rand, or wasm-bindgen",
+      "target_file": "crates/canvas-core/Cargo.toml",
+      "forbidden_substrings": [
+        "tokio",
+        "axum",
+        "wasm-bindgen",
+        "rand"
+      ]
+    },
+    {
+      "id": "B04-renderer-isolation",
+      "description": "Web renderer is read-only and must never import engine mutation bridge or networking",
+      "target_dir": "web/src/renderer",
+      "extensions": [".ts", ".tsx"],
+      "forbidden_substrings": [
+        "WebSocket",
+        "fetch(",
+        "localStorage",
+        "bridge/engine"
+      ]
+    },
+    {
+      "id": "B05-protocol-purity",
+      "description": "Shared TS protocol contracts must be pure data types with no DOM or network APIs",
+      "target_file": "web/src/bridge/protocol.ts",
+      "forbidden_substrings": [
+        "document.",
+        "window.",
+        "WebSocket",
+        "HTMLCanvasElement"
+      ]
+    }
+  ]
+}

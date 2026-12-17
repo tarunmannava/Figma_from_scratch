@@ -1,0 +1,14 @@
+{
+  "name": "figma-from-scratch",
+  "private": true,
+  "workspaces": [
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm --prefix web run dev",
+    "build": "npm --prefix web run build",
+    "typecheck": "npm --prefix web run typecheck",
+    "lint": "npm --prefix web run lint",
+    "factory": "python3 scripts/factory_check.py"
+  }
+}

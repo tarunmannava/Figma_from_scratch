@@ -1,0 +1,22 @@
+# Rust
+target/
+
+# Node / Web
+node_modules/
+web/dist/
+web/pkg/
+*.tsbuildinfo
+
+# Python / Tooling
+__pycache__/
+*.pyc
+.venv/
+
+# OS / Editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Factory artifacts / logs
+factory/reports/
