@@ -10,10 +10,14 @@
       <header class="topbar" id="topbar">
         <div class="topbar-group">
           <span class="brand">Canvas Studio</span>
+          <select id="project-select" class="tool-select" aria-label="Active Project"></select>
+          <button id="btn-new-project" class="tool-btn" type="button">+ Project</button>
           <button id="btn-rect" class="tool-btn" type="button">+ Rectangle</button>
           <button id="btn-ellipse" class="tool-btn" type="button">+ Ellipse</button>
         </div>
         <div class="topbar-group">
+          <button id="btn-save" class="tool-btn" type="button">Save</button>
+          <span id="save-status" class="status-badge status-saved">Saved</span>
           <span id="zoom-readout" class="mono-pill">100%</span>
           <span id="status" class="mono-pill">booting wasm...</span>
         </div>

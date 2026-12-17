@@ -25,6 +25,12 @@ impl ProjectId {
         }
     }
 
+    /// Returns the canonical initial project identifier (`"proj-1"`).
+    #[must_use]
+    pub fn default_project() -> Self {
+        Self("proj-1".to_string())
+    }
+
     /// Returns the underlying string slice.
     #[must_use]
     pub fn as_str(&self) -> &str {

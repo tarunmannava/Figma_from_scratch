@@ -128,6 +128,10 @@
       ],
       "ui_selectors": [
         "#topbar",
+        "#project-select",
+        "#btn-new-project",
+        "#btn-save",
+        "#save-status",
         "#layers-panel",
         "#layers-list",
         "#canvas-stage",
@@ -189,7 +193,7 @@
       "day_range": [7, 12],
       "title": "Multi-Project Registry, Isolated Rooms & Per-Project Saved Status",
       "owner": "crates/collab-server",
-      "status": "scaffolded",
+      "status": "verified",
       "paths": [
         "crates/canvas-core/src/project.rs",
         "crates/collab-server/src/lib.rs",
@@ -201,12 +205,15 @@
         "crates/canvas-core/src/lib.rs",
         "crates/verify-harness/src/lib.rs",
         "crates/collab-server/src/store.rs",
-        "crates/collab-server/src/main.rs"
+        "crates/collab-server/src/main.rs",
+        "web/tests/contract/wasm_contract.mjs",
+        "web/tests/bombadil/canvas.spec.ts"
       ],
       "test_commands": [
         "cargo test -p canvas-core",
         "cargo test -p verify-harness",
-        "cargo test -p collab-server"
+        "cargo test -p collab-server",
+        "bash scripts/run_bombadil_smoke.sh"
       ],
       "required_symbols": [
         "pub struct WorkspaceStore",
@@ -217,7 +224,8 @@
         "pub enum Role",
         "close_and_reopen_replay_matches_live_state_hash",
         "viewer_write_and_client_id_spoofing_rejected_without_mutating_hash",
-        "prop_project_isolation_never_leaks"
+        "prop_project_isolation_never_leaks",
+        "emptyProjectIsAlwaysSaved"
       ],
       "verification_gates": ["unit_tests", "proptest", "dst_simulation", "integration_smoke"]
     },

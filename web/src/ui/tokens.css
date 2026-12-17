@@ -8,6 +8,8 @@
   --text-muted: #9ca3af;
   --accent: #3b82f6;
   --status-saved: #10b981;
+  --status-unsaved: #f59e0b;
+  --status-error: #ef4444;
 
   --space-1: 4px;
   --space-2: 8px;

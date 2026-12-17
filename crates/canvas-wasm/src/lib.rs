@@ -5,51 +5,112 @@
 
 #![forbid(unsafe_code)]
 
-use canvas_core::{Camera, ClientId, Command, Document, Op, Vec2};
+use canvas_core::{
+    Camera, ClientId, Command, ProjectEnvelope, ProjectId, ProjectSummary, SaveStatus, Vec2,
+    WorkspaceStore,
+};
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
-/// Browser-facing engine handle wrapping a deterministic [`Document`].
+/// JS-safe project summary DTO using 16-hex `state_hash` (avoids 53-bit JS number truncation).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WasmProjectSummary {
+    /// Project identifier.
+    pub id: String,
+    /// Human-readable title.
+    pub name: String,
+    /// Current persistence state.
+    pub save_status: SaveStatus,
+    /// 16-char lowercase hex FNV-1a state hash.
+    pub state_hash: String,
+    /// Visible node count.
+    pub node_count: usize,
+}
+
+impl From<ProjectSummary> for WasmProjectSummary {
+    fn from(s: ProjectSummary) -> Self {
+        Self {
+            id: s.id.as_str().to_string(),
+            name: s.name,
+            save_status: s.save_status,
+            state_hash: format!("{:016x}", s.state_hash),
+            node_count: s.node_count,
+        }
+    }
+}
+
+/// Browser-facing engine handle wrapping an isolated multi-project [`WorkspaceStore`].
 #[wasm_bindgen]
 pub struct CanvasEngine {
-    doc: Document,
+    workspace: WorkspaceStore,
+    active_id: ProjectId,
 }
 
 impl CanvasEngine {
-    /// Host-testable JSON command dispatcher.
+    fn active_entry(&self) -> Result<&canvas_core::ProjectEntry, String> {
+        self.workspace
+            .get(&self.active_id)
+            .ok_or_else(|| "active project missing".to_string())
+    }
+
+    fn active_entry_mut(&mut self) -> Result<&mut canvas_core::ProjectEntry, String> {
+        self.workspace
+            .get_mut(&self.active_id)
+            .ok_or_else(|| "active project missing".to_string())
+    }
+
+    /// Host-testable JSON command dispatcher against the active project.
     ///
     /// # Errors
     /// Returns a descriptive error string if JSON parsing or core validation fails.
     pub fn dispatch_command_str(&mut self, command_json: &str) -> Result<String, String> {
         let cmd: Command =
             serde_json::from_str(command_json).map_err(|e| format!("invalid command json: {e}"))?;
-        let op = self
-            .doc
-            .dispatch(&cmd)
+        let env = self
+            .workspace
+            .dispatch(&self.active_id, &cmd)
             .map_err(|e| format!("command rejected: {e}"))?;
-        serde_json::to_string(&op).map_err(|e| format!("op serialization failed: {e}"))
+        serde_json::to_string(&env.op).map_err(|e| format!("op serialization failed: {e}"))
     }
 
-    /// Host-testable remote op application.
+    /// Host-testable remote op application against the active project.
     ///
     /// # Errors
     /// Returns a descriptive error string if JSON parsing or core validation fails.
     pub fn apply_remote_op_str(&mut self, op_json: &str) -> Result<bool, String> {
-        let op: Op = serde_json::from_str(op_json).map_err(|e| format!("invalid op json: {e}"))?;
-        self.doc
-            .apply_op(&op)
+        let op = serde_json::from_str(op_json).map_err(|e| format!("invalid op json: {e}"))?;
+        let env = ProjectEnvelope {
+            project_id: self.active_id.clone(),
+            op,
+        };
+        self.workspace
+            .apply_envelope(&env)
             .map_err(|e| format!("op rejected: {e}"))
     }
 
-    /// Host-testable visible nodes snapshot serializer.
+    /// Host-testable project-scoped envelope application (`ProjectEnvelope`).
+    ///
+    /// # Errors
+    /// Returns an error if parsing fails or the target project does not exist.
+    pub fn apply_project_envelope_str(&mut self, envelope_json: &str) -> Result<bool, String> {
+        let env: ProjectEnvelope = serde_json::from_str(envelope_json)
+            .map_err(|e| format!("invalid envelope json: {e}"))?;
+        self.workspace
+            .apply_envelope(&env)
+            .map_err(|e| format!("envelope rejected: {e}"))
+    }
+
+    /// Host-testable visible nodes snapshot serializer for the active project.
     ///
     /// # Errors
     /// Returns a descriptive error string if serialization fails.
     pub fn visible_nodes_str(&self) -> Result<String, String> {
-        let nodes = self.doc.scene.visible_nodes();
+        let entry = self.active_entry()?;
+        let nodes = entry.doc.scene.visible_nodes();
         serde_json::to_string(&nodes).map_err(|e| format!("snapshot serialization failed: {e}"))
     }
 
-    /// Host-testable screen-space hit-test helper.
+    /// Host-testable screen-space hit-test helper for the active project.
     ///
     /// # Errors
     /// Returns a descriptive error string if serialization fails.
@@ -61,21 +122,98 @@ impl CanvasEngine {
         screen_x: f64,
         screen_y: f64,
     ) -> Result<String, String> {
+        let entry = self.active_entry()?;
         let cam = Camera { pan_x, pan_y, zoom };
         let world = cam.screen_to_world(Vec2::new(screen_x, screen_y));
-        let hit = self.doc.scene.hit_test(world);
+        let hit = entry.doc.scene.hit_test(world);
         serde_json::to_string(&hit).map_err(|e| format!("hit serialization failed: {e}"))
+    }
+
+    /// Host-testable project creation + activation.
+    ///
+    /// # Errors
+    /// Returns an error if `raw_id` is invalid or duplicated.
+    pub fn create_project_str(&mut self, raw_id: &str, name: &str) -> Result<String, String> {
+        let summary = self
+            .workspace
+            .create_project(raw_id, name)
+            .map_err(|e| format!("create_project rejected: {e}"))?
+            .summary();
+        self.active_id = summary.id.clone();
+        serde_json::to_string(&WasmProjectSummary::from(summary))
+            .map_err(|e| format!("summary serialization failed: {e}"))
+    }
+
+    /// Host-testable project selection.
+    ///
+    /// # Errors
+    /// Returns an error if `raw_id` is invalid or missing.
+    pub fn select_project_str(&mut self, raw_id: &str) -> Result<String, String> {
+        let id = ProjectId::parse(raw_id).ok_or_else(|| "invalid project id".to_string())?;
+        let summary = self
+            .workspace
+            .select_project(&id)
+            .map_err(|e| format!("select_project rejected: {e}"))?
+            .summary();
+        self.active_id = id;
+        serde_json::to_string(&WasmProjectSummary::from(summary))
+            .map_err(|e| format!("summary serialization failed: {e}"))
+    }
+
+    /// Host-testable list of all projects and their independent saved statuses.
+    ///
+    /// # Errors
+    /// Returns an error if serialization fails.
+    pub fn list_projects_str(&self) -> Result<String, String> {
+        let summaries: Vec<WasmProjectSummary> = self
+            .workspace
+            .summaries()
+            .into_iter()
+            .map(WasmProjectSummary::from)
+            .collect();
+        serde_json::to_string(&summaries).map_err(|e| format!("projects serialization failed: {e}"))
+    }
+
+    /// Host-testable active project summary JSON.
+    ///
+    /// # Errors
+    /// Returns an error if the active project is missing or serialization fails.
+    pub fn active_project_str(&self) -> Result<String, String> {
+        let summary = self.active_entry()?.summary();
+        serde_json::to_string(&WasmProjectSummary::from(summary))
+            .map_err(|e| format!("summary serialization failed: {e}"))
+    }
+
+    /// Host-testable save acknowledgment using 16-hex `acked_hash_hex`.
+    ///
+    /// # Errors
+    /// Returns an error if `acked_hash_hex` is malformed or active project is missing.
+    pub fn ack_saved_str(&mut self, acked_hash_hex: &str) -> Result<String, String> {
+        let hash = u64::from_str_radix(acked_hash_hex, 16)
+            .map_err(|_| "invalid hex state hash".to_string())?;
+        let entry = self.active_entry_mut()?;
+        entry.ack_persisted(hash);
+        let summary = entry.summary();
+        serde_json::to_string(&WasmProjectSummary::from(summary))
+            .map_err(|e| format!("summary serialization failed: {e}"))
     }
 }
 
 #[wasm_bindgen]
 impl CanvasEngine {
-    /// Creates a new engine instance for `client_id`.
+    /// Creates a new multi-project engine initialized with `proj-1` ("Project 1").
     #[wasm_bindgen(constructor)]
     #[must_use]
     pub fn new(client_id: u64) -> Self {
+        let mut workspace = WorkspaceStore::new(ClientId(client_id));
+        let _ = workspace.create_project("proj-1", "Project 1");
+        let active_id = workspace
+            .active_project_id()
+            .cloned()
+            .unwrap_or_else(ProjectId::default_project);
         Self {
-            doc: Document::new(ClientId(client_id)),
+            workspace,
+            active_id,
         }
     }
 
@@ -88,7 +226,7 @@ impl CanvasEngine {
             .map_err(|e| JsValue::from_str(&e))
     }
 
-    /// Applies a JSON-serialized remote [`Op`]. Returns `true` if newly applied.
+    /// Applies a JSON-serialized remote [`Op`] to the active project.
     ///
     /// # Errors
     /// Returns a JS string error if parsing or validation fails.
@@ -97,7 +235,16 @@ impl CanvasEngine {
             .map_err(|e| JsValue::from_str(&e))
     }
 
-    /// Returns the deterministic visible nodes list as JSON.
+    /// Applies a JSON-serialized [`ProjectEnvelope`] strictly to its `project_id`.
+    ///
+    /// # Errors
+    /// Returns a JS string error if parsing or validation fails.
+    pub fn apply_project_envelope_json(&mut self, envelope_json: &str) -> Result<bool, JsValue> {
+        self.apply_project_envelope_str(envelope_json)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Returns the deterministic visible nodes list for the active project as JSON.
     ///
     /// # Errors
     /// Returns a JS string error if serialization fails.
@@ -105,11 +252,14 @@ impl CanvasEngine {
         self.visible_nodes_str().map_err(|e| JsValue::from_str(&e))
     }
 
-    /// Returns the deterministic 64-bit state hash as a hex string.
+    /// Returns the deterministic 64-bit state hash of the active project as a hex string.
     #[wasm_bindgen]
     #[must_use]
     pub fn state_hash_hex(&self) -> String {
-        format!("{:016x}", self.doc.state_hash())
+        self.active_entry().map_or_else(
+            |_| "0000000000000000".to_string(),
+            |e| format!("{:016x}", e.doc.state_hash()),
+        )
     }
 
     /// Performs a world-space hit test at `(screen_x, screen_y)` using camera parameters.
@@ -126,6 +276,63 @@ impl CanvasEngine {
     ) -> Result<String, JsValue> {
         self.hit_test_screen_str(pan_x, pan_y, zoom, screen_x, screen_y)
             .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Creates and activates a new isolated project.
+    ///
+    /// # Errors
+    /// Returns a JS string error if `raw_id` is invalid or already exists.
+    pub fn create_project_json(&mut self, raw_id: &str, name: &str) -> Result<String, JsValue> {
+        self.create_project_str(raw_id, name)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Switches the active project.
+    ///
+    /// # Errors
+    /// Returns a JS string error if the project does not exist.
+    pub fn select_project_json(&mut self, raw_id: &str) -> Result<String, JsValue> {
+        self.select_project_str(raw_id)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Lists all projects and their independent saved statuses as JSON.
+    ///
+    /// # Errors
+    /// Returns a JS string error if serialization fails.
+    pub fn list_projects_json(&self) -> Result<String, JsValue> {
+        self.list_projects_str().map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Returns the active project summary as JSON.
+    ///
+    /// # Errors
+    /// Returns a JS string error if serialization fails.
+    pub fn active_project_json(&self) -> Result<String, JsValue> {
+        self.active_project_str().map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Marks the active project as `Saving`.
+    pub fn mark_saving(&mut self) {
+        if let Ok(entry) = self.active_entry_mut() {
+            entry.mark_saving();
+        }
+    }
+
+    /// Acknowledges persistence for `acked_hash_hex` and returns the updated summary JSON.
+    ///
+    /// # Errors
+    /// Returns a JS string error if `acked_hash_hex` is invalid.
+    pub fn ack_saved_json(&mut self, acked_hash_hex: &str) -> Result<String, JsValue> {
+        self.ack_saved_str(acked_hash_hex)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Marks the active project as `SaveError`.
+    pub fn mark_save_error(&mut self) {
+        if let Ok(entry) = self.active_entry_mut() {
+            entry.mark_save_error();
+        }
     }
 }
 
@@ -162,5 +369,35 @@ mod tests {
             r#"{"CreateNode":{"kind":"Ellipse","x":0.0,"y":0.0,"width":-5.0,"height":10.0,"z_index":0}}"#,
         );
         assert!(negative.is_err());
+    }
+
+    #[test]
+    fn multi_project_isolation_and_save_status_roundtrip() {
+        let mut engine = CanvasEngine::new(1);
+        let create_cmd = r#"{"CreateNode":{"kind":"Rectangle","x":0.0,"y":0.0,"width":80.0,"height":50.0,"z_index":1}}"#;
+        assert!(engine.dispatch_command_str(create_cmd).is_ok());
+
+        let active_p1 = engine.active_project_str();
+        assert!(
+            matches!(active_p1, Ok(ref s) if s.contains("\"UnsavedChanges\"") && s.contains("\"node_count\":1"))
+        );
+
+        // Create and switch to proj-2: must start empty and Saved.
+        let p2 = engine.create_project_str("proj-2", "Project 2");
+        assert!(
+            matches!(p2, Ok(ref s) if s.contains("\"Saved\"") && s.contains("\"node_count\":0"))
+        );
+        assert_eq!(engine.visible_nodes_str(), Ok("[]".to_string()));
+
+        // Switch back to proj-1 and acknowledge save.
+        assert!(engine.select_project_str("proj-1").is_ok());
+        let hash = engine.state_hash_hex();
+        let saved = engine.ack_saved_str(&hash);
+        assert!(
+            matches!(saved, Ok(ref s) if s.contains("\"Saved\"") && s.contains("\"node_count\":1"))
+        );
+
+        let list = engine.list_projects_str();
+        assert!(matches!(list, Ok(ref s) if s.contains("proj-1") && s.contains("proj-2")));
     }
 }

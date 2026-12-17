@@ -1,14 +1,16 @@
 import initWasm, { CanvasEngine } from "../../pkg/canvas_wasm.js";
-import type { Camera, Command, NodeId, VisibleNode } from "./protocol";
+import type { Camera, Command, NodeId, ProjectSummary, VisibleNode } from "./protocol";
 
 export interface EngineSnapshot {
+  activeProject: ProjectSummary;
+  projects: ProjectSummary[];
   nodes: VisibleNode[];
   stateHash: string;
 }
 
 /**
  * Typed TypeScript boundary over the compiled Rust `canvas-wasm` engine.
- * All scene mutations and state hashes originate deterministically from `canvas-core`.
+ * All multi-project isolation, scene mutations, and state hashes originate from `canvas-core`.
  */
 export class CanvasBridge {
   private readonly engine: CanvasEngine;
@@ -34,6 +36,23 @@ export class CanvasBridge {
     return this.engine.apply_remote_op_json(opJson);
   }
 
+  public createProject(id: string, name: string): EngineSnapshot {
+    this.engine.create_project_json(id, name);
+    return this.snapshot();
+  }
+
+  public selectProject(id: string): EngineSnapshot {
+    this.engine.select_project_json(id);
+    return this.snapshot();
+  }
+
+  public saveActiveProject(): EngineSnapshot {
+    const targetHash = this.engine.state_hash_hex();
+    this.engine.mark_saving();
+    this.engine.ack_saved_json(targetHash);
+    return this.snapshot();
+  }
+
   public hitTestScreen(camera: Camera, screenX: number, screenY: number): NodeId | null {
     const raw = this.engine.hit_test_screen_json(
       camera.panX,
@@ -47,7 +66,11 @@ export class CanvasBridge {
 
   public snapshot(): EngineSnapshot {
     const rawNodes = this.engine.visible_nodes_json();
+    const rawProjects = this.engine.list_projects_json();
+    const rawActive = this.engine.active_project_json();
     return {
+      activeProject: JSON.parse(rawActive) as ProjectSummary,
+      projects: JSON.parse(rawProjects) as ProjectSummary[],
       nodes: JSON.parse(rawNodes) as VisibleNode[],
       stateHash: this.engine.state_hash_hex(),
     };

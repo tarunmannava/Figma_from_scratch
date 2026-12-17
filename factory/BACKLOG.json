@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Phase 1 — Multi-Project Foundation & Interactive Canvas",
   "max_critic_retries": 3,
-  "tasks_since_retro": 3,
+  "tasks_since_retro": 4,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -62,7 +62,7 @@
       "id": "T004",
       "feature_id": "F1.3",
       "title": "Multi-project switcher & per-project SaveStatus badge in WASM + Web + Bombadil",
-      "status": "todo",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
         "crates/canvas-wasm/src/lib.rs",

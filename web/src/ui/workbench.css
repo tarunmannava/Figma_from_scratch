@@ -65,9 +65,46 @@ body {
   background: var(--bg-control-hover);
 }
 
-.tool-btn:focus-visible {
+.tool-btn:focus-visible,
+.tool-select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.tool-select {
+  background: var(--bg-control);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 3px var(--space-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.status-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+}
+
+.status-saved {
+  color: var(--status-saved);
+}
+
+.status-unsaved {
+  color: var(--status-unsaved);
+}
+
+.status-saving {
+  color: var(--accent);
+}
+
+.status-error {
+  color: var(--status-error);
 }
 
 .mono-pill {

@@ -36,6 +36,28 @@ assert.deepEqual(visible[0].bounds, { x: 20, y: 40, width: 120, height: 80 });
 const hit = JSON.parse(engineB.hit_test_screen_json(0, 0, 1, 50, 60));
 assert.deepEqual(hit, { client: 1, seq: 1 });
 
+// Multi-project & SaveStatus contract verification
+const activeP1 = JSON.parse(engineA.active_project_json());
+assert.equal(activeP1.id, "proj-1");
+assert.equal(activeP1.save_status, "UnsavedChanges");
+
+const p2 = JSON.parse(engineA.create_project_json("proj-2", "Project 2"));
+assert.equal(p2.id, "proj-2");
+assert.equal(p2.save_status, "Saved");
+assert.equal(p2.node_count, 0);
+assert.deepEqual(JSON.parse(engineA.visible_nodes_json()), []);
+
+const backP1 = JSON.parse(engineA.select_project_json("proj-1"));
+assert.equal(backP1.node_count, 1);
+assert.equal(backP1.save_status, "UnsavedChanges");
+
+engineA.mark_saving();
+const savedP1 = JSON.parse(engineA.ack_saved_json(engineA.state_hash_hex()));
+assert.equal(savedP1.save_status, "Saved");
+
+const list = JSON.parse(engineA.list_projects_json());
+assert.equal(list.length, 2);
+
 assert.throws(() => {
   engineA.dispatch_command_json(
     JSON.stringify({

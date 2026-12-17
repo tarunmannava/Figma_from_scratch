@@ -1,9 +1,23 @@
 import { always, eventually } from "@antithesishq/bombadil";
-import { extract } from "@antithesishq/bombadil/browser";
+import { extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import { defaultActions } from "@antithesishq/bombadil/browser/defaults";
 
 export * from "@antithesishq/bombadil/browser/defaults";
-export const actions = defaultActions;
+
+const cycleProject = registerCustomAction("cycleProject", async (document) => {
+  const sel = document.getElementById("project-select");
+  if (!(sel instanceof HTMLSelectElement) || sel.options.length <= 1) {
+    return;
+  }
+  const nextIdx = (sel.selectedIndex + 1) % sel.options.length;
+  sel.selectedIndex = nextIdx;
+  sel.dispatchEvent(new Event("change", { bubbles: true }));
+});
+
+export const actions = weighted([
+  [8, defaultActions],
+  [2, cycleProject()],
+]);
 
 const workbenchState = extract((state) => {
   const canvas = state.document.getElementById("viewport");
@@ -28,19 +42,29 @@ const statusText = extract((state) => {
   return state.document.getElementById("status")?.textContent ?? "";
 });
 
-const layerAndInspector = extract((state) => {
+const saveStatusText = extract((state) => {
+  return state.document.getElementById("save-status")?.textContent ?? "";
+});
+
+const projectView = extract((state) => {
+  const sel = state.document.getElementById("project-select");
+  const activeId = sel instanceof HTMLSelectElement ? sel.value : "";
+  const optionCount = sel instanceof HTMLSelectElement ? sel.options.length : 0;
   const layerCount = state.document.querySelectorAll("#layers-list li").length;
   const inspectorText = state.document.getElementById("inspector-content")?.textContent ?? "";
-  return { layerCount, inspectorText };
+  return { activeId, optionCount, layerCount, inspectorText };
 });
 
 export const workbenchMountsWithWasm = eventually(() => {
   const wb = workbenchState.current;
   const st = statusText.current;
+  const pv = projectView.current;
   return (
     wb.mounted &&
     wb.width > 0 &&
     wb.height > 0 &&
+    pv.activeId === "proj-1" &&
+    pv.optionCount >= 1 &&
     /nodes:\s*\d+\s*\|\s*hash:\s*[0-9a-f]{16}/.test(st)
   );
 }).within(4, "seconds");
@@ -59,8 +83,37 @@ export const statusNeverCorrupt = always(() => {
   );
 });
 
+export const saveStatusAlwaysValid = always(() => {
+  const s = saveStatusText.current.trim();
+  return (
+    s === "Saved" ||
+    s === "UnsavedChanges" ||
+    s === "Saving" ||
+    s === "SaveError"
+  );
+});
+
+export const layerCountMatchesStatus = always(() => {
+  const st = statusText.current;
+  const match = /nodes:\s*(\d+)/.exec(st);
+  if (!match || !match[1]) {
+    return true;
+  }
+  const reported = Number.parseInt(match[1], 10);
+  return reported === projectView.current.layerCount;
+});
+
+export const emptyProjectIsAlwaysSaved = always(() => {
+  const pv = projectView.current;
+  const st = saveStatusText.current.trim();
+  if (!pv.activeId || pv.layerCount > 0) {
+    return true;
+  }
+  return st === "Saved";
+});
+
 export const layersAndInspectorSync = always(() => {
-  const { layerCount, inspectorText } = layerAndInspector.current;
+  const { layerCount, inspectorText } = projectView.current;
   if (layerCount === 0) {
     return true;
   }

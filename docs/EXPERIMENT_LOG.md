@@ -148,6 +148,21 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 012 — `T004` (`F1.3` Complete): Multi-Project Switcher & `SaveStatus` in WASM + Web + Bombadil
+- **Status**: Ready to commit & push
+- **Goal**: Expose `WorkspaceStore` and `SaveStatus` through `CanvasEngine` (`canvas-wasm`), add project selector (`+ Project`, `Save`, `#save-status`) with per-project camera/selection isolation in the 4-zone workbench, and verify cross-project isolation in Node WASM contract + headless Bombadil Chrome fuzzing.
+- **Verification Run**:
+  - `cargo test -p canvas-wasm` (`3/3`, including `multi_project_isolation_and_save_status_roundtrip`)
+  - `node web/tests/contract/wasm_contract.mjs` (verifies `create_project_json`, `select_project_json`, `ack_saved_json`, `list_projects_json` against `.wasm`)
+  - `bash scripts/run_bombadil_smoke.sh` (autonomously clicks `+ Project`, `+ Rectangle`, `+ Ellipse`, `Save`, and cycles `#project-select` via `cycleProject()`, passing 7 invariants with 0 violations)
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `eslint .`, `tsc --noEmit`, `vite build`, `factory_check.py --run-gates`)
+- **What Verification Caught & How We Improved**:
+  1. **JS 53-bit integer precision risk**: Passing `u64` `state_hash` directly in JSON would silently corrupt high bits in JS `number`. *Improvement*: added `WasmProjectSummary` in `canvas-wasm` serializing `state_hash` as a 16-char hex string.
+  2. **Recursive fallback hazard in `CanvasEngine::new`**: Avoided `unwrap()` or recursive fallback on initial `"proj-1"` creation by adding `ProjectId::default_project()` in `canvas-core`.
+  3. **Custom Bombadil exploration**: Added `cycleProject` custom action in `web/tests/bombadil/canvas.spec.ts` so Bombadil tests switching back and forth between created projects, proving empty/unmodified projects always remain `Saved` and node counts match `#layers-list`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>
