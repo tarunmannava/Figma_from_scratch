@@ -43,12 +43,14 @@
         "crates/canvas-wasm/src/lib.rs"
       ],
       "test_paths": [
-        "crates/canvas-wasm/src/lib.rs"
+        "crates/canvas-wasm/src/lib.rs",
+        "web/tests/contract/wasm_contract.mjs"
       ],
       "test_commands": [
         "cargo clippy -p canvas-wasm --all-targets -- -D warnings",
         "cargo test -p canvas-wasm",
-        "wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg"
+        "wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg",
+        "node web/tests/contract/wasm_contract.mjs"
       ],
       "required_symbols": [
         "pub struct CanvasEngine",

@@ -6,6 +6,7 @@ Every change in this repository must follow the **one-change-at-a-time, verified
 - **Pure Brain (`crates/canvas-core`)**: Deterministic Rust only. No wall-clock time, no `HashMap`/`HashSet`, no network/I/O, no `unsafe`, no `unwrap()`/`expect()`/`panic!()`.
 - **Thin Adapters**: `crates/canvas-wasm` and `crates/collab-server` delegate all document invariants to `canvas-core`.
 - **Multi-Project Invariant (`F1.3`)**: Never treat the app as a single global document. Every project has its own `ProjectId`, isolated state/room, and independent saved status (`Saved` / `UnsavedChanges` / `Saving` / `SaveError`).
+- **API & Security Contract**: Follow `docs/API_AND_SECURITY.md`—project-scoped versioned routes, server-derived `ClientId`, per-project role checks, bounded frames, structured errors, and adversarial negative tests on every endpoint/WS change.
 - **UI Isolation (`web/`)**:
   - `web/src/renderer/` is read-only and must never import `bridge/engine` or networking APIs.
   - All mutations go through typed `Command`s via `web/src/bridge/`.

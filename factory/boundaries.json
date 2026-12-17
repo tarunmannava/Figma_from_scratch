@@ -79,6 +79,20 @@
         "WebSocket",
         "HTMLCanvasElement"
       ]
+    },
+    {
+      "id": "B07-server-security",
+      "description": "collab-server must not use permissive CORS or string-concatenated SQL",
+      "target_dir": "crates/collab-server/src",
+      "extensions": [".rs"],
+      "forbidden_substrings": [
+        "CorsLayer::permissive",
+        "AllowOrigin::any",
+        "format!(\"SELECT ",
+        "format!(\"INSERT ",
+        "format!(\"UPDATE ",
+        "format!(\"DELETE "
+      ]
     }
   ]
 }

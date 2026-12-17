@@ -37,6 +37,9 @@ jobs:
       - name: Build canvas-wasm into web/pkg
         run: wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg
 
+      - name: Run WASM <-> TS protocol contract test
+        run: node web/tests/contract/wasm_contract.mjs
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

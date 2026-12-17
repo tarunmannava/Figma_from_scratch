@@ -22,7 +22,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["src/**/*.ts", "tests/**/*.ts"],
+    files: ["src/**/*.ts", "tests/**/*.ts", "tests/**/*.mjs"],
     rules: {
       "no-undef": "off",
       "@typescript-eslint/no-explicit-any": "error",

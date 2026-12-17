@@ -78,6 +78,18 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 006 — API & Security Contract + WASM-TS Binary Contract Test
+- **Status**: Ready to commit & push
+- **Goal**: Lock the 5 API rules and 5 call-security rules (`docs/API_AND_SECURITY.md`), add static server security lints (`B07-server-security` in `factory/boundaries.json`), and prove the compiled `canvas-wasm` binary agrees with the TypeScript JSON protocol (`web/tests/contract/wasm_contract.mjs`).
+- **Verification Run**:
+  - `node web/tests/contract/wasm_contract.mjs` (runs inside `F0.2` gate)
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+- **What Verification Caught & How We Improved**:
+  1. **Contract drift prevention**: Hand-typed `protocol.ts` shapes can silently drift from Rust `serde_json`. *Improvement*: added `web/tests/contract/wasm_contract.mjs` exercising `initSync` on the compiled `.wasm` binary with JS `Command` payloads, idempotence, hit-testing, and negative-dimension rejection.
+  2. **Pre-Phase 1 security baseline**: Added static bans on `CorsLayer::permissive`, `AllowOrigin::any`, and string-formatted SQL before implementing `F1.3` multi-project endpoints and auth.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>
