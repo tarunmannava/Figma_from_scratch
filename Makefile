@@ -1,13 +1,14 @@
-.PHONY: help check factory test-rust test-prop test-web wasm dev-server dev-web setup-check
+.PHONY: help check factory test-rust test-prop test-web wasm dev-server dev-web setup-check install-hooks
 
 help:
 	@echo "Software Factory Targets:"
-	@echo "  make factory      - Run deterministic boundary, schema, and feature-map checks"
-	@echo "  make check        - Run factory checks + cargo check/clippy + web typecheck"
-	@echo "  make test-rust    - Run Rust unit & property tests"
-	@echo "  make wasm         - Build crates/canvas-wasm into web/pkg"
-	@echo "  make dev-server   - Run multiplayer collab server"
-	@echo "  make dev-web      - Run Vite web frontend"
+	@echo "  make factory       - Run deterministic boundary, schema, and feature-map checks"
+	@echo "  make check         - Run fmt, clippy, and all per-feature factory gates (incl. Bombadil)"
+	@echo "  make test-rust     - Run Rust unit & property tests"
+	@echo "  make wasm          - Build crates/canvas-wasm into web/pkg"
+	@echo "  make install-hooks - Enable .githooks/pre-push verification hook"
+	@echo "  make dev-server    - Run multiplayer collab server"
+	@echo "  make dev-web       - Run Vite web frontend"
 
 setup-check:
 	@python3 scripts/factory_check.py --check-toolchains
@@ -31,7 +32,14 @@ test-web:
 wasm:
 	wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg
 
-check: factory lint-rust test-rust test-web
+check:
+	cargo fmt --all -- --check
+	cargo clippy --workspace --all-targets -- -D warnings
+	python3 scripts/factory_check.py --run-gates
+
+install-hooks:
+	chmod +x .githooks/pre-push
+	git config core.hooksPath .githooks
 
 dev-server:
 	cargo run -p collab-server

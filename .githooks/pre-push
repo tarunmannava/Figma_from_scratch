@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.local/node/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
+echo "[pre-push] Running Rust fmt + clippy + full Software Factory gates..."
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+python3 scripts/factory_check.py --run-gates

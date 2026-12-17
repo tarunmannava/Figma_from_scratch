@@ -38,6 +38,33 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 003 — TypeScript AST Boundary, Anti-Timer, & Anti-Slop ESLint Rules (`web/`)
+- **Status**: Ready to commit
+- **Goal**: Replace TS substring-only checks with AST-level ESLint (`eslint` 10 + `typescript-eslint`) rules that output prescriptive fix-the-root-cause error messages, wired into `F0.5` `test_commands`.
+- **Verification Run**:
+  - `npm --prefix web run lint` (`eslint .`)
+  - 4 negative stdin proofs verifying ESLint rejects: `renderer` importing `bridge/engine`, `setTimeout` in `ui`, `WebSocket` in `renderer`, and `TODO`/`HACK` comment slop
+  - `python3 scripts/factory_check.py --run-gates`
+- **What Verification Caught & How We Improved**:
+  1. **ESLint flat-config override hazard**: Placing a second `no-restricted-globals` block on `src/ui/**, src/renderer/**` would have overwritten `src/renderer/**`'s `WebSocket`/`fetch`/`localStorage`/`document`/`window` bans. *Improvement*: composed shared `IMPERATIVE_TIMER_GLOBALS` cleanly into `src/renderer/**` and verified both timer and networking bans via negative stdin proofs.
+  2. **Rule schema validation**: `@typescript-eslint/ban-ts-comment` rejected raw string values in ESLint 10 flat config (`true` required). *Improvement*: fixed schema and confirmed 0 lint errors across `web/src` and `web/tests`.
+
+---
+
+## Entry 004 — Complete Software Factory Setup (`canvas-wasm` / `collab-server` Tests, `ui_selectors`, DB Rules, & Hooks)
+- **Status**: Ready to commit & push
+- **Goal**: Close all remaining Phase 0 factory gaps: host-testable `canvas-wasm` & live WebSocket `collab-server` tests, `requestAnimationFrame` scheduler isolation, `ui_selectors` site-map checks, DB purity boundaries, TLA+ structure check, report artifact generation (`factory/reports/latest.md`), and `.githooks/pre-push` + CI alignment.
+- **Verification Run**:
+  - `make install-hooks && make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+  - `cargo test -p canvas-wasm` (2/2) + `cargo test -p collab-server` (1/1 live two-client `/ws` + `/health` sync) + `cargo test -p canvas-core` (2/2) + `cargo test -p verify-harness` (3/3)
+  - `eslint .` + `tsc --noEmit` + `vite build` + `bash scripts/run_bombadil_smoke.sh`
+- **What Verification Caught & How We Improved**:
+  1. **WASM host-test boundary**: `JsValue::from_str` panics when `cargo test` runs on native host (`aarch64-apple-darwin`). *Improvement*: extracted pure `*_str` methods on `CanvasEngine` so `cargo test -p canvas-wasm` tests real JSON command/op dispatch without needing a browser runtime.
+  2. **Canvas vs. chat timer nuance**: Banning `requestAnimationFrame` globally would block smooth 60/120fps canvas rendering later. *Improvement*: isolated `requestAnimationFrame` allowance strictly to `web/src/renderer/frame_loop.ts` while keeping `setTimeout`/`setInterval`/timers banned in UI and draw routines.
+  3. **Untested `F0.2`/`F0.3` gates & unverified `ui_selectors`**: Upgraded `F0.2` & `F0.3` from `clippy`-only to real behavioral + WebSocket integration tests and wired `#viewport`, `#status`, `#btn-rect`, `#btn-ellipse` validation into `factory_check.py`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

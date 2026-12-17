@@ -34,8 +34,9 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install web dependencies & typecheck/build
+      - name: Install web dependencies & lint/typecheck/build
         run: |
           npm ci
+          npm --prefix web run lint
           npm --prefix web run typecheck
           npm --prefix web run build

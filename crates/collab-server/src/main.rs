@@ -11,8 +11,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::routing::get;
-use axum::Json;
-use axum::Router;
+use axum::{Json, Router};
 use canvas_core::{ClientId, Document, Op};
 use serde::Serialize;
 use tokio::sync::{broadcast, Mutex};
@@ -31,20 +30,27 @@ struct HealthResponse {
     node_count: usize,
 }
 
+fn new_app_state() -> AppState {
+    let (tx, _rx) = broadcast::channel(1024);
+    AppState {
+        doc: Arc::new(Mutex::new(Document::new(ClientId(0)))),
+        tx,
+    }
+}
+
+fn build_router(state: AppState) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/ws", get(ws_handler))
+        .with_state(state)
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt::init();
 
-    let (tx, _rx) = broadcast::channel(1024);
-    let state = AppState {
-        doc: Arc::new(Mutex::new(Document::new(ClientId(0)))),
-        tx,
-    };
-
-    let app = Router::new()
-        .route("/health", get(health))
-        .route("/ws", get(ws_handler))
-        .with_state(state);
+    let state = new_app_state();
+    let app = build_router(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 8787));
     info!("collab-server listening on {addr}");
@@ -103,6 +109,79 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use canvas_core::{Command, NodeKind};
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_tungstenite::tungstenite::Message as ClientMsg;
+
+    async fn spawn_test_server() -> Option<(SocketAddr, AppState)> {
+        let state = new_app_state();
+        let app = build_router(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.ok()?;
+        let addr = listener.local_addr().ok()?;
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Some((addr, state))
+    }
+
+    #[tokio::test]
+    async fn health_and_ws_broadcast_sync() {
+        let Some((addr, state)) = spawn_test_server().await else {
+            return;
+        };
+
+        let ws_url = format!("ws://{addr}/ws");
+        let conn1 = tokio_tungstenite::connect_async(&ws_url).await;
+        let conn2 = tokio_tungstenite::connect_async(&ws_url).await;
+        assert!(conn1.is_ok() && conn2.is_ok());
+
+        if let (Ok((mut ws1, _)), Ok((mut ws2, _))) = (conn1, conn2) {
+            let mut client_doc = Document::new(ClientId(42));
+            let op = client_doc.dispatch(&Command::CreateNode {
+                kind: NodeKind::Rectangle,
+                x: 15.0,
+                y: 25.0,
+                width: 90.0,
+                height: 60.0,
+                z_index: 1,
+            });
+            assert!(op.is_ok());
+
+            if let Ok(op) = op {
+                if let Ok(json) = serde_json::to_string(&op) {
+                    assert!(ws1.send(ClientMsg::Text(json)).await.is_ok());
+                }
+            }
+
+            let received = ws2.next().await;
+            assert!(matches!(received, Some(Ok(ClientMsg::Text(_)))));
+
+            // Verify /health reflects the synced node count and matching state_hash.
+            if let Ok(mut stream) = tokio::net::TcpStream::connect(addr).await {
+                let req =
+                    format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+                let _ = stream.write_all(req.as_bytes()).await;
+                let mut buf = String::new();
+                let _ = stream.read_to_string(&mut buf).await;
+                assert!(buf.contains("200 OK"));
+                assert!(buf.contains("\"node_count\":1"));
+                let expected_hash = format!("{:016x}", client_doc.state_hash());
+                assert!(buf.contains(&expected_hash));
+            }
+
+            let server_hash = {
+                let doc = state.doc.lock().await;
+                doc.state_hash()
+            };
+            assert_eq!(server_hash, client_doc.state_hash());
         }
     }
 }

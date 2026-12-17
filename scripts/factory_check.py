@@ -3,17 +3,19 @@
 Software Factory Verification Runner.
 
 Enforces:
-1. Executable Feature Map consistency (paths, test_paths, test_commands, symbols).
+1. Executable Feature Map consistency (paths, test_paths, test_commands, symbols, ui_selectors).
 2. Reverse orphan-file detection (fails if source/test files were added and forgotten in feature_map.json).
 3. Deterministic architecture & dependency boundaries across Rust and TypeScript.
-4. Experiment log presence (`docs/EXPERIMENT_LOG.md`).
-5. Per-feature verification execution (`--run-gates`), failing if any feature lacks or fails its test command.
+4. Formal TLA+ spec structural check (plus TLC model check when Java + TLA2TOOLS_JAR exist).
+5. Experiment log presence (`docs/EXPERIMENT_LOG.md`).
+6. Per-feature verification execution (`--run-gates`) + reviewable report (`factory/reports/latest.md`).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import shutil
@@ -88,6 +90,7 @@ def check_feature_map() -> tuple[list[str], list[dict[str, Any]]]:
         test_paths = feat.get("test_paths", [])
         test_commands = feat.get("test_commands", [])
         symbols = feat.get("required_symbols", [])
+        ui_selectors = feat.get("ui_selectors", [])
 
         for rel in list(paths) + list(test_paths):
             mapped_files.add(rel)
@@ -115,7 +118,13 @@ def check_feature_map() -> tuple[list[str], list[dict[str, Any]]]:
                 if sym not in combined_content:
                     errors.append(f"{fid}: required symbol not found in declared paths: '{sym}'")
 
-    # Reverse check: catch code/test files forgotten from feature_map.json
+            for sel in ui_selectors:
+                token = sel[1:] if sel.startswith(("#", ".")) else sel
+                if token not in combined_content:
+                    errors.append(
+                        f"{fid}: declared ui_selector '{sel}' not found in feature paths/tests"
+                    )
+
     unmapped = sorted(collect_repo_code_files() - mapped_files)
     for rel in unmapped:
         errors.append(
@@ -166,6 +175,39 @@ def check_boundaries() -> list[str]:
     return errors
 
 
+def check_formal_specs() -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    notes: list[str] = []
+    tla_files = sorted((ROOT / "spec" / "formal").glob("*.tla"))
+    if not tla_files:
+        return ["No .tla specs found under spec/formal/"], notes
+
+    required_tokens = ("MODULE ", "Init ==", "Next ==", "Spec ==", "====")
+    for tla in tla_files:
+        text = tla.read_text(encoding="utf-8")
+        rel = tla.relative_to(ROOT).as_posix()
+        for tok in required_tokens:
+            if tok not in text:
+                errors.append(f"{rel}: missing TLA+ section '{tok}'")
+
+    tla_jar = os.environ.get("TLA2TOOLS_JAR")
+    java_bin = shutil.which("java")
+    if java_bin and tla_jar and Path(tla_jar).exists():
+        for tla in tla_files:
+            cfg = tla.with_suffix(".cfg")
+            if cfg.exists():
+                res = subprocess.run(
+                    [java_bin, "-cp", tla_jar, "tlc2.TLC", "-config", str(cfg), str(tla)],
+                    cwd=ROOT,
+                )
+                if res.returncode != 0:
+                    errors.append(f"TLC model check failed for {tla.name}")
+    else:
+        notes.append("TLC model checker skipped (Java / TLA2TOOLS_JAR not configured); structural TLA+ check passed.")
+
+    return errors, notes
+
+
 def check_experiment_log() -> list[str]:
     log_path = ROOT / "docs" / "EXPERIMENT_LOG.md"
     if not log_path.exists():
@@ -184,20 +226,23 @@ def check_toolchains() -> list[str]:
     return warnings
 
 
-def run_feature_gates(active_features: list[dict[str, Any]]) -> list[str]:
+def run_feature_gates(active_features: list[dict[str, Any]]) -> tuple[list[str], list[tuple[str, str, str]]]:
     errors: list[str] = []
     executed: set[str] = set()
+    results: list[tuple[str, str, str]] = []
 
     for feat in active_features:
         fid = feat["id"]
         cmds = feat.get("test_commands", [])
         if not cmds:
             errors.append(f"{fid}: has no 'test_commands' to execute")
+            results.append((fid, "<none>", "FAIL"))
             continue
 
         for cmd in cmds:
             if cmd in executed:
                 print(f"[GATE {fid}] (cached pass) {cmd}")
+                results.append((fid, cmd, "PASS (cached)"))
                 continue
 
             print(f"[GATE {fid}] Running: {cmd}")
@@ -205,10 +250,53 @@ def run_feature_gates(active_features: list[dict[str, Any]]) -> list[str]:
             res = subprocess.run(argv, cwd=ROOT)
             if res.returncode != 0:
                 errors.append(f"{fid}: verification command failed ({cmd})")
+                results.append((fid, cmd, "FAIL"))
             else:
                 executed.add(cmd)
+                results.append((fid, cmd, "PASS"))
 
-    return errors
+    return errors, results
+
+
+def write_verification_report(
+    gate_results: list[tuple[str, str, str]],
+    formal_notes: list[str],
+    passed: bool,
+) -> Path:
+    report_dir = ROOT / "factory" / "reports"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    report_path = report_dir / "latest.md"
+
+    rows = "\n".join(f"| `{fid}` | `{cmd}` | **{status}** |" for fid, cmd, status in gate_results)
+    notes_md = "\n".join(f"- {note}" for note in formal_notes) if formal_notes else "- All formal checks ran."
+
+    report_path.write_text(
+        f"""# Software Factory Verification Report
+
+**Overall Status**: {"PASS" if passed else "FAIL"}
+
+## Feature Verification Gates
+| Feature | Command | Result |
+| :--- | :--- | :--- |
+{rows}
+
+## Formal Verification Notes
+{notes_md}
+
+## SaveStatus State Machine (`F1.3` Invariant)
+```mermaid
+stateDiagram-v2
+    [*] --> Saved: open project (local_hash == head_hash)
+    Saved --> UnsavedChanges: local Command -> Op
+    UnsavedChanges --> Saving: sync/persist batch
+    Saving --> Saved: db acks head_hash == local_hash
+    Saving --> SaveError: network or storage failure
+    SaveError --> Saving: retry sync
+```
+""",
+        encoding="utf-8",
+    )
+    return report_path
 
 
 def main() -> int:
@@ -223,14 +311,22 @@ def main() -> int:
     fmap_errors, active_features = check_feature_map()
     errors.extend(fmap_errors)
     errors.extend(check_boundaries())
+    formal_errors, formal_notes = check_formal_specs()
+    errors.extend(formal_errors)
     errors.extend(check_experiment_log())
 
     if args.check_toolchains or args.run_gates:
         warnings.extend(check_toolchains())
 
+    gate_results: list[tuple[str, str, str]] = []
     if args.run_gates and not errors:
-        errors.extend(run_feature_gates(active_features))
+        gate_errors, gate_results = run_feature_gates(active_features)
+        errors.extend(gate_errors)
+        report_path = write_verification_report(gate_results, formal_notes, passed=not errors)
+        print(f"[INFO] Verification report written to {report_path.relative_to(ROOT)}")
 
+    for note in formal_notes:
+        print(f"[INFO] {note}")
     for w in warnings:
         print(f"[WARN] {w}")
 
@@ -240,13 +336,11 @@ def main() -> int:
         print(f"\nFactory verification FAILED ({len(errors)} error(s)).", file=sys.stderr)
         return 1
 
-    print("[PASS] Executable feature map & orphan-file check verified.")
+    print("[PASS] Executable feature map, ui_selectors, & orphan-file check verified.")
     print("[PASS] Deterministic boundary rules verified.")
-    print("[PASS] Experiment log verified.")
+    print("[PASS] Formal spec structure & experiment log verified.")
     if args.run_gates:
         print("[PASS] All active feature test_commands passed.")
-    if warnings:
-        print(f"[INFO] Completed with {len(warnings)} toolchain warning(s).")
     return 0
 
 

@@ -47,6 +47,7 @@
       ],
       "test_commands": [
         "cargo clippy -p canvas-wasm --all-targets -- -D warnings",
+        "cargo test -p canvas-wasm",
         "wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg"
       ],
       "required_symbols": [
@@ -70,7 +71,8 @@
         "crates/collab-server/src/main.rs"
       ],
       "test_commands": [
-        "cargo clippy -p collab-server --all-targets -- -D warnings"
+        "cargo clippy -p collab-server --all-targets -- -D warnings",
+        "cargo test -p collab-server"
       ],
       "required_symbols": [
         "async fn ws_handler",
@@ -110,6 +112,7 @@
       "owner": "web",
       "status": "scaffolded",
       "paths": [
+        "web/index.html",
         "web/src/bridge/protocol.ts",
         "web/src/bridge/engine.ts",
         "web/src/renderer/canvas2d.ts",
@@ -119,7 +122,19 @@
       "test_paths": [
         "web/tests/bombadil/canvas.spec.ts"
       ],
+      "ui_selectors": [
+        "#viewport",
+        "#status",
+        "#btn-rect",
+        "#btn-ellipse"
+      ],
+      "ui_flows": [
+        "Mount infinite canvas viewport",
+        "Create Rectangle or Ellipse via toolbar",
+        "Pointer drag to pan and wheel to zoom"
+      ],
       "test_commands": [
+        "npm --prefix web run lint",
         "npm --prefix web run typecheck",
         "npm --prefix web run build",
         "bash scripts/run_bombadil_smoke.sh"

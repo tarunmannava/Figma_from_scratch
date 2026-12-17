@@ -34,13 +34,27 @@
     },
     {
       "id": "B03-core-cargo-deps",
-      "description": "canvas-core Cargo.toml must not depend on tokio, axum, rand, or wasm-bindgen",
+      "description": "canvas-core Cargo.toml must not depend on tokio, axum, rand, wasm-bindgen, or DB crates",
       "target_file": "crates/canvas-core/Cargo.toml",
       "forbidden_substrings": [
         "tokio",
         "axum",
         "wasm-bindgen",
-        "rand"
+        "rand",
+        "sqlx",
+        "rusqlite",
+        "sqlite"
+      ]
+    },
+    {
+      "id": "B06-core-no-fs",
+      "description": "canvas-core must not touch filesystem or SQL directly; keep persistence in server/store adapters",
+      "target_dir": "crates/canvas-core/src",
+      "extensions": [".rs"],
+      "forbidden_substrings": [
+        "std::fs",
+        "sqlx",
+        "rusqlite"
       ]
     },
     {
