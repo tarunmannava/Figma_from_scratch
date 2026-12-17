@@ -1,0 +1,26 @@
+:root {
+  --bg-canvas: #111113;
+  --bg-panel: #1a1a1e;
+  --bg-control: #232329;
+  --bg-control-hover: #2e2e36;
+  --border-hairline: #2c2c34;
+  --text-primary: #f3f4f6;
+  --text-muted: #9ca3af;
+  --accent: #3b82f6;
+  --status-saved: #10b981;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+
+  --topbar-h: 40px;
+  --rail-left-w: 220px;
+  --rail-right-w: 240px;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+}

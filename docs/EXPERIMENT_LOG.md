@@ -65,6 +65,19 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 005 — Close Inner-Loop Gaps (Real WASM Bridge, Locked 4-Zone Workbench, & Visual Artifacts)
+- **Status**: Ready to commit & push
+- **Goal**: Close the remaining ~5–10% inner-loop gaps: wire `web/src/bridge/engine.ts` to compiled `canvas-wasm`, lock `tokens.css` + 4-zone workbench layout (`layers`, `stage`, `inspector`), and capture Bombadil trace + headless Chrome screenshot artifacts in `factory/reports/`.
+- **Verification Run**:
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+  - Bombadil live assertions proving 16-hex Rust `state_hash`, mounted 4-zone workbench, and live Layers/Inspector sync
+- **What Verification Caught & How We Improved**:
+  1. **WASM <-> Browser integration**: Replaced the placeholder JS fallback in `CanvasBridge` with `initWasm()` + `CanvasEngine` (`BigInt(clientId)`), verified live in Chrome via Bombadil regex check `/nodes:\s*\d+\s*\|\s*hash:\s*[0-9a-f]{16}/`.
+  2. **Locked workbench & tokens**: Extracted `--bg-*`, `--space-*`, `--topbar-h`, `--rail-*-w` tokens into `web/src/ui/tokens.css` and 4-zone grid CSS into `web/src/ui/workbench.css`, keeping zero inline styles.
+  3. **Visual artifact output**: Updated `scripts/run_bombadil_smoke.sh` and `scripts/factory_check.py` to produce `factory/reports/latest-ui.png`, `factory/reports/bombadil-trace.bin`, and `factory/reports/latest.md`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

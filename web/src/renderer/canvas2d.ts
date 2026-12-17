@@ -1,18 +1,15 @@
-import type { Camera, VisibleNode } from "../bridge/protocol";
+import type { Camera, NodeId, VisibleNode } from "../bridge/protocol";
 
-/**
- * Pure read-only Canvas2D renderer.
- * Boundary rule: never imports networking, WebSocket, or mutating engine modules.
- */
 export function renderScene(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   camera: Camera,
   nodes: readonly VisibleNode[],
+  selectedId: NodeId | null,
 ): void {
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = "#141416";
+  ctx.fillStyle = "#111113";
   ctx.fillRect(0, 0, width, height);
 
   ctx.save();
@@ -23,9 +20,14 @@ export function renderScene(
 
   for (const node of nodes) {
     const { x, y, width: w, height: h } = node.bounds;
+    const isSelected =
+      selectedId !== null &&
+      selectedId.client === node.id.client &&
+      selectedId.seq === node.id.seq;
+
     ctx.fillStyle = node.kind === "Ellipse" ? "#3b82f6" : "#10b981";
-    ctx.strokeStyle = "#e5e7eb";
-    ctx.lineWidth = 1.5 / camera.zoom;
+    ctx.strokeStyle = isSelected ? "#f3f4f6" : "#2c2c34";
+    ctx.lineWidth = (isSelected ? 2.5 : 1.25) / camera.zoom;
 
     if (node.kind === "Ellipse") {
       ctx.beginPath();
@@ -35,6 +37,12 @@ export function renderScene(
     } else {
       ctx.fillRect(x, y, w, h);
       ctx.strokeRect(x, y, w, h);
+    }
+
+    if (isSelected) {
+      ctx.strokeStyle = "#3b82f6";
+      ctx.lineWidth = 1.5 / camera.zoom;
+      ctx.strokeRect(x - 2 / camera.zoom, y - 2 / camera.zoom, w + 4 / camera.zoom, h + 4 / camera.zoom);
     }
   }
 
@@ -53,7 +61,7 @@ function drawGrid(
   const startY = Math.floor(camera.panY / step) * step;
   const endY = camera.panY + height / camera.zoom;
 
-  ctx.strokeStyle = "#222228";
+  ctx.strokeStyle = "#1c1c21";
   ctx.lineWidth = 1 / camera.zoom;
   ctx.beginPath();
 

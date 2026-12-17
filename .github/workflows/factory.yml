@@ -29,6 +29,14 @@ jobs:
       - name: Rust unit, property & DST verification gates
         run: cargo test --workspace
 
+      - name: Install wasm-pack and build WASM bridge
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      - name: Build canvas-wasm into web/pkg
+        run: wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

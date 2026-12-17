@@ -1,69 +1,55 @@
-import type { Command, NodeId, VisibleNode } from "./protocol";
+import initWasm, { CanvasEngine } from "../../pkg/canvas_wasm.js";
+import type { Camera, Command, NodeId, VisibleNode } from "./protocol";
 
-/**
- * Engine bridge boundary.
- * In Phase 0 this wraps an optional WASM `CanvasEngine` module (built via `make wasm`)
- * with an in-memory fallback command log until toolchains are installed.
- */
 export interface EngineSnapshot {
   nodes: VisibleNode[];
   stateHash: string;
 }
 
+/**
+ * Typed TypeScript boundary over the compiled Rust `canvas-wasm` engine.
+ * All scene mutations and state hashes originate deterministically from `canvas-core`.
+ */
 export class CanvasBridge {
-  private readonly clientId: number;
-  private nextSeq = 1;
-  private localFallbackNodes: VisibleNode[] = [];
+  private readonly engine: CanvasEngine;
 
-  constructor(clientId: number) {
-    this.clientId = clientId;
+  private constructor(engine: CanvasEngine) {
+    this.engine = engine;
   }
 
-  public dispatch(command: Command): EngineSnapshot {
-    if ("CreateNode" in command) {
-      const { kind, x, y, width, height, z_index } = command.CreateNode;
-      const id: NodeId = { client: this.clientId, seq: this.nextSeq++ };
-      this.localFallbackNodes.push({
-        id,
-        kind,
-        bounds: { x, y, width, height },
-        z_index,
-      });
-    } else if ("MoveNode" in command) {
-      const { id, x, y } = command.MoveNode;
-      const target = this.localFallbackNodes.find(
-        (n) => n.id.client === id.client && n.id.seq === id.seq,
-      );
-      if (target) {
-        target.bounds.x = x;
-        target.bounds.y = y;
-      }
-    } else if ("ResizeNode" in command) {
-      const { id, width, height } = command.ResizeNode;
-      const target = this.localFallbackNodes.find(
-        (n) => n.id.client === id.client && n.id.seq === id.seq,
-      );
-      if (target) {
-        target.bounds.width = Math.max(0, width);
-        target.bounds.height = Math.max(0, height);
-      }
-    } else if ("DeleteNode" in command) {
-      const { id } = command.DeleteNode;
-      this.localFallbackNodes = this.localFallbackNodes.filter(
-        (n) => !(n.id.client === id.client && n.id.seq === id.seq),
-      );
-    }
+  public static async create(clientId: number): Promise<CanvasBridge> {
+    await initWasm();
+    return new CanvasBridge(new CanvasEngine(BigInt(clientId)));
+  }
 
-    return this.snapshot();
+  public dispatch(command: Command): { opJson: string; snapshot: EngineSnapshot } {
+    const opJson = this.engine.dispatch_command_json(JSON.stringify(command));
+    return {
+      opJson,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  public applyRemoteOpJson(opJson: string): boolean {
+    return this.engine.apply_remote_op_json(opJson);
+  }
+
+  public hitTestScreen(camera: Camera, screenX: number, screenY: number): NodeId | null {
+    const raw = this.engine.hit_test_screen_json(
+      camera.panX,
+      camera.panY,
+      camera.zoom,
+      screenX,
+      screenY,
+    );
+    return JSON.parse(raw) as NodeId | null;
   }
 
   public snapshot(): EngineSnapshot {
-    const sorted = [...this.localFallbackNodes].sort(
-      (a, b) => a.z_index - b.z_index || a.id.client - b.id.client || a.id.seq - b.id.seq,
-    );
+    const rawNodes = this.engine.visible_nodes_json();
     return {
-      nodes: sorted,
-      stateHash: `fallback-${sorted.length}`,
+      nodes: JSON.parse(rawNodes) as VisibleNode[],
+      stateHash: this.engine.state_hash_hex(),
     };
   }
 }

@@ -269,6 +269,12 @@ def write_verification_report(
 
     rows = "\n".join(f"| `{fid}` | `{cmd}` | **{status}** |" for fid, cmd, status in gate_results)
     notes_md = "\n".join(f"- {note}" for note in formal_notes) if formal_notes else "- All formal checks ran."
+    artifacts = []
+    if (report_dir / "latest-ui.png").exists():
+        artifacts.append("- UI Screenshot: `factory/reports/latest-ui.png`")
+    if (report_dir / "bombadil-trace.bin").exists():
+        artifacts.append("- Bombadil Trace: `factory/reports/bombadil-trace.bin`")
+    artifacts_md = "\n".join(artifacts) if artifacts else "- None generated."
 
     report_path.write_text(
         f"""# Software Factory Verification Report
@@ -279,6 +285,9 @@ def write_verification_report(
 | Feature | Command | Result |
 | :--- | :--- | :--- |
 {rows}
+
+## Review Artifacts
+{artifacts_md}
 
 ## Formal Verification Notes
 {notes_md}

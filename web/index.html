@@ -3,58 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Figma From Scratch — Phase 0 Canvas</title>
-    <style>
-      html, body {
-        margin: 0;
-        padding: 0;
-        width: 100%;
-        height: 100%;
-        overflow: hidden;
-        background: #141416;
-        color: #f3f4f6;
-        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-      }
-      #hud {
-        position: fixed;
-        top: 12px;
-        left: 12px;
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        padding: 8px 12px;
-        background: rgba(24, 24, 28, 0.9);
-        border: 1px solid #2e2e36;
-        border-radius: 8px;
-        z-index: 10;
-        font-size: 13px;
-      }
-      button {
-        background: #2b2b34;
-        color: #f3f4f6;
-        border: 1px solid #3f3f4c;
-        border-radius: 6px;
-        padding: 4px 10px;
-        cursor: pointer;
-      }
-      button:hover {
-        background: #3a3a46;
-      }
-      canvas {
-        display: block;
-        width: 100vw;
-        height: 100vh;
-      }
-    </style>
+    <title>Figma From Scratch — Workbench</title>
   </head>
   <body>
-    <div id="hud">
-      <strong>Phase 0 Canvas</strong>
-      <button id="btn-rect" type="button">+ Rectangle</button>
-      <button id="btn-ellipse" type="button">+ Ellipse</button>
-      <span id="status">hash: local</span>
+    <div class="workbench">
+      <header class="topbar" id="topbar">
+        <div class="topbar-group">
+          <span class="brand">Canvas Studio</span>
+          <button id="btn-rect" class="tool-btn" type="button">+ Rectangle</button>
+          <button id="btn-ellipse" class="tool-btn" type="button">+ Ellipse</button>
+        </div>
+        <div class="topbar-group">
+          <span id="zoom-readout" class="mono-pill">100%</span>
+          <span id="status" class="mono-pill">booting wasm...</span>
+        </div>
+      </header>
+
+      <aside class="rail rail-left" id="layers-panel">
+        <div class="rail-header">Layers</div>
+        <ul id="layers-list" class="layers-list"></ul>
+      </aside>
+
+      <main class="stage" id="canvas-stage">
+        <canvas id="viewport"></canvas>
+      </main>
+
+      <aside class="rail rail-right" id="inspector-panel">
+        <div class="rail-header">Inspector</div>
+        <div id="inspector-content" class="inspector-body">
+          <span class="muted-empty">Select a layer</span>
+        </div>
+      </aside>
     </div>
-    <canvas id="viewport"></canvas>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

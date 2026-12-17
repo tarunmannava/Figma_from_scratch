@@ -113,6 +113,8 @@
       "status": "scaffolded",
       "paths": [
         "web/index.html",
+        "web/src/ui/tokens.css",
+        "web/src/ui/workbench.css",
         "web/src/bridge/protocol.ts",
         "web/src/bridge/engine.ts",
         "web/src/renderer/canvas2d.ts",
@@ -123,7 +125,14 @@
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "ui_selectors": [
+        "#topbar",
+        "#layers-panel",
+        "#layers-list",
+        "#canvas-stage",
         "#viewport",
+        "#inspector-panel",
+        "#inspector-content",
+        "#zoom-readout",
         "#status",
         "#btn-rect",
         "#btn-ellipse"
