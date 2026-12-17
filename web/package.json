@@ -5,11 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:ui": "bombadil browser test --headless --exit-on-violation --time-limit 15s http://127.0.0.1:4173 tests/bombadil/canvas.spec.ts"
   },
   "devDependencies": {
+    "@antithesishq/bombadil": "^0.8.1",
     "typescript": "^5.7.2",
     "vite": "^6.0.3"
   }

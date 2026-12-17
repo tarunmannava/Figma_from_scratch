@@ -17,6 +17,12 @@
         "crates/canvas-core/src/scene.rs",
         "crates/canvas-core/src/ops.rs"
       ],
+      "test_paths": [
+        "crates/canvas-core/src/lib.rs"
+      ],
+      "test_commands": [
+        "cargo test -p canvas-core"
+      ],
       "required_symbols": [
         "pub struct Document",
         "pub enum Command",
@@ -36,6 +42,13 @@
       "paths": [
         "crates/canvas-wasm/src/lib.rs"
       ],
+      "test_paths": [
+        "crates/canvas-wasm/src/lib.rs"
+      ],
+      "test_commands": [
+        "cargo clippy -p canvas-wasm --all-targets -- -D warnings",
+        "wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg"
+      ],
       "required_symbols": [
         "pub struct CanvasEngine",
         "pub fn dispatch_command_json",
@@ -53,6 +66,12 @@
       "paths": [
         "crates/collab-server/src/main.rs"
       ],
+      "test_paths": [
+        "crates/collab-server/src/main.rs"
+      ],
+      "test_commands": [
+        "cargo clippy -p collab-server --all-targets -- -D warnings"
+      ],
       "required_symbols": [
         "async fn ws_handler",
         "async fn health"
@@ -69,6 +88,12 @@
       "paths": [
         "crates/verify-harness/src/lib.rs",
         "spec/formal/crdt_sync.tla"
+      ],
+      "test_paths": [
+        "crates/verify-harness/src/lib.rs"
+      ],
+      "test_commands": [
+        "cargo test -p verify-harness"
       ],
       "required_symbols": [
         "pub fn run_dst_convergence_simulation",
@@ -88,14 +113,23 @@
         "web/src/bridge/protocol.ts",
         "web/src/bridge/engine.ts",
         "web/src/renderer/canvas2d.ts",
-        "web/src/ui/app.ts"
+        "web/src/ui/app.ts",
+        "web/src/main.ts"
+      ],
+      "test_paths": [
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "test_commands": [
+        "npm --prefix web run typecheck",
+        "npm --prefix web run build",
+        "bash scripts/run_bombadil_smoke.sh"
       ],
       "required_symbols": [
         "class CanvasBridge",
         "function renderScene",
         "function mountCanvasApp"
       ],
-      "verification_gates": ["typecheck", "boundary_lint"]
+      "verification_gates": ["typecheck", "boundary_lint", "bombadil_ui"]
     },
     {
       "id": "F1.1",
@@ -105,6 +139,8 @@
       "owner": "crates/canvas-core",
       "status": "planned",
       "paths": [],
+      "test_paths": [],
+      "test_commands": [],
       "required_symbols": [],
       "verification_gates": ["proptest", "dst_simulation", "formal_spec"]
     },
@@ -116,6 +152,8 @@
       "owner": "crates/canvas-core",
       "status": "planned",
       "paths": [],
+      "test_paths": [],
+      "test_commands": [],
       "required_symbols": [],
       "verification_gates": ["unit_tests", "proptest"]
     },
@@ -127,6 +165,8 @@
       "owner": "crates/collab-server",
       "status": "planned",
       "paths": [],
+      "test_paths": [],
+      "test_commands": [],
       "required_symbols": [],
       "verification_gates": ["unit_tests", "proptest", "dst_simulation", "integration_smoke"]
     },
@@ -138,6 +178,8 @@
       "owner": "crates/collab-server",
       "status": "planned",
       "paths": [],
+      "test_paths": [],
+      "test_commands": [],
       "required_symbols": [],
       "verification_gates": ["dst_simulation", "integration_smoke"]
     },
@@ -149,6 +191,8 @@
       "owner": "crates/canvas-core",
       "status": "planned",
       "paths": [],
+      "test_paths": [],
+      "test_commands": [],
       "required_symbols": [],
       "verification_gates": ["proptest", "dst_simulation"]
     },
@@ -160,6 +204,8 @@
       "owner": "crates/canvas-core",
       "status": "planned",
       "paths": [],
+      "test_paths": [],
+      "test_commands": [],
       "required_symbols": [],
       "verification_gates": ["unit_tests", "proptest"]
     },
@@ -171,6 +217,8 @@
       "owner": "web",
       "status": "planned",
       "paths": [],
+      "test_paths": [],
+      "test_commands": [],
       "required_symbols": [],
       "verification_gates": ["e2e_determinism", "dst_simulation", "boundary_lint"]
     }
