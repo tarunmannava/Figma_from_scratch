@@ -20,3 +20,8 @@ __pycache__/
 
 # Factory artifacts / logs
 factory/reports/
+
+# Local runtime DB files
+*.db
+*.db-shm
+*.db-wal

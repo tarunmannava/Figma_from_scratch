@@ -188,23 +188,30 @@
       "phase": 1,
       "day_range": [7, 12],
       "title": "Multi-Project Registry, Isolated Rooms & Per-Project Saved Status",
-      "owner": "crates/canvas-core",
+      "owner": "crates/collab-server",
       "status": "scaffolded",
       "paths": [
-        "crates/canvas-core/src/project.rs"
+        "crates/canvas-core/src/project.rs",
+        "crates/collab-server/src/lib.rs",
+        "crates/collab-server/src/store.rs",
+        "crates/collab-server/migrations/0001_init.sql"
       ],
       "test_paths": [
         "crates/canvas-core/src/lib.rs",
-        "crates/verify-harness/src/lib.rs"
+        "crates/verify-harness/src/lib.rs",
+        "crates/collab-server/src/store.rs"
       ],
       "test_commands": [
         "cargo test -p canvas-core",
-        "cargo test -p verify-harness"
+        "cargo test -p verify-harness",
+        "cargo test -p collab-server"
       ],
       "required_symbols": [
         "pub struct WorkspaceStore",
         "pub enum SaveStatus",
         "pub struct ProjectEnvelope",
+        "pub struct ProjectStore",
+        "close_and_reopen_replay_matches_live_state_hash",
         "prop_project_isolation_never_leaks"
       ],
       "verification_gates": ["unit_tests", "proptest", "dst_simulation", "integration_smoke"]

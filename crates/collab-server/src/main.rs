@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -13,6 +14,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use canvas_core::{ClientId, Document, Op};
+use collab_server::store::ProjectStore;
 use serde::Serialize;
 use tokio::sync::{broadcast, Mutex};
 use tracing::{info, warn};
@@ -20,6 +22,7 @@ use tracing::{info, warn};
 #[derive(Clone)]
 struct AppState {
     doc: Arc<Mutex<Document>>,
+    store: Arc<ProjectStore>,
     tx: broadcast::Sender<String>,
 }
 
@@ -28,12 +31,14 @@ struct HealthResponse {
     status: &'static str,
     state_hash: String,
     node_count: usize,
+    project_count: usize,
 }
 
-fn new_app_state() -> AppState {
+fn new_app_state(store: ProjectStore) -> AppState {
     let (tx, _rx) = broadcast::channel(1024);
     AppState {
         doc: Arc::new(Mutex::new(Document::new(ClientId(0)))),
+        store: Arc::new(store),
         tx,
     }
 }
@@ -49,7 +54,14 @@ fn build_router(state: AppState) -> Router {
 async fn main() {
     tracing_subscriber::fmt::init();
 
-    let state = new_app_state();
+    let store = match ProjectStore::open_file(Path::new("collab_projects.db")) {
+        Ok(s) => s,
+        Err(err) => {
+            warn!("failed to open sqlite store: {err}");
+            return;
+        }
+    };
+    let state = new_app_state(store);
     let app = build_router(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 8787));
@@ -69,10 +81,12 @@ async fn main() {
 
 async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
     let doc = state.doc.lock().await;
+    let project_count = state.store.list_projects().map_or(0, |p| p.len());
     Json(HealthResponse {
         status: "ok",
         state_hash: format!("{:016x}", doc.state_hash()),
         node_count: doc.scene.visible_nodes().len(),
+        project_count,
     })
 }
 
@@ -122,7 +136,8 @@ mod tests {
     use tokio_tungstenite::tungstenite::Message as ClientMsg;
 
     async fn spawn_test_server() -> Option<(SocketAddr, AppState)> {
-        let state = new_app_state();
+        let store = ProjectStore::open_in_memory().ok()?;
+        let state = new_app_state(store);
         let app = build_router(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.ok()?;
         let addr = listener.local_addr().ok()?;

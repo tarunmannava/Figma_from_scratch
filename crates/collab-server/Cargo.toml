@@ -10,12 +10,15 @@ workspace = true
 [dependencies]
 canvas-core = { path = "../canvas-core" }
 axum.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
 futures-util = "0.3"
+tempfile = "3"
 tokio-tungstenite = "0.24"

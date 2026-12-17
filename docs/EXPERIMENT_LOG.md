@@ -104,6 +104,18 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 008 — `F1.3` Slice 2: Embedded SQLite Store, Forward Migrations & Replay Proof
+- **Status**: Ready to commit & push
+- **Goal**: Add embedded SQLite persistence (`crates/collab-server/src/store.rs` + `migrations/0001_init.sql`) with `projects`, append-only `project_ops`, and `project_snapshots`, obeying `docs/DB_AND_VERSIONING.md` and `B07-server-security`.
+- **Verification Run**:
+  - `cargo test -p collab-server` (`migrations_are_idempotent`, `close_and_reopen_replay_matches_live_state_hash`, `duplicate_ops_are_idempotent_and_projects_stay_isolated`, `health_and_ws_broadcast_sync`)
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+- **What Verification Caught & How We Improved**:
+  1. **Snapshot JSON map-key constraint**: Because `SceneGraph.nodes` is `BTreeMap<NodeId, NodeRecord>`, `SnapshotPayload` stores `nodes: Vec<NodeRecord>` + `applied_ops: Vec<OpId>` so snapshot checkpoints serialize losslessly to JSON and preserve `applied_ops` idempotence across compaction.
+  2. **Unsigned hash storage**: Stored `state_hash` as 16-char lowercase hex `TEXT` instead of signed SQLite `INTEGER` to avoid `u64` -> `i64` overflow on high-bit hashes.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

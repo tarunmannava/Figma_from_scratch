@@ -9,7 +9,6 @@ workspace = true
 
 [dependencies]
 canvas-core = { path = "../canvas-core" }
-serde_json.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
