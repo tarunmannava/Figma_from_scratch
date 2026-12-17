@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Phase 1 — Multi-Project Foundation & Interactive Canvas",
   "max_critic_retries": 3,
-  "tasks_since_retro": 2,
+  "tasks_since_retro": 3,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -44,7 +44,7 @@
       "id": "T003",
       "feature_id": "F1.3",
       "title": "Project-scoped versioned REST/WS APIs, auth/role enforcement, & adversarial tests",
-      "status": "todo",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
         "crates/collab-server/src/main.rs",

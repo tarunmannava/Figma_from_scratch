@@ -136,6 +136,18 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 011 — `T003` (`F1.3` Slice 3): Versioned Project REST/WS APIs, Auth/Roles & Adversarial Security Proofs
+- **Status**: Ready to commit & push
+- **Goal**: Replace the unauthenticated `/ws` hub with versioned project-scoped endpoints (`/api/v1/projects`, `/api/v1/projects/:id`, `/api/v1/projects/:id/snapshots`, `/ws/v1/projects/:id`), server-derived `ClientId`, `Owner`/`Editor`/`Viewer` roles, `64 KiB` frame/body caps, `Origin` allowlists, and adversarial negative tests.
+- **Verification Run**:
+  - `cargo test -p collab-server` (`7/7`: 3 store/replay tests + 4 API/security tests covering unauthenticated `401`, cross-project `403`, viewer write rejection, `client_id` spoofing rejection, disallowed `Origin`, and `>64 KiB`/malformed frames)
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+- **What Verification Caught & How We Improved**:
+  1. **Clippy pedantic enforcement**: Initial `main.rs` draft hit `clippy::manual_let_else` and `clippy::unnested_or_patterns` under `-D warnings`. *Improvement*: refactored WebSocket op decoding to `let Ok(op) = ... else` and nested pattern match.
+  2. **Legacy insecure route removal**: Removed the unauthenticated single-doc `/ws` endpoint and updated `F0.3` `required_symbols` to `ws_project_handler` so no unauthenticated route remains reachable.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

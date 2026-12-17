@@ -77,7 +77,7 @@
         "cargo test -p collab-server"
       ],
       "required_symbols": [
-        "async fn ws_handler",
+        "async fn ws_project_handler",
         "async fn health"
       ],
       "verification_gates": ["boundary_lint", "integration_smoke"]
@@ -193,13 +193,15 @@
       "paths": [
         "crates/canvas-core/src/project.rs",
         "crates/collab-server/src/lib.rs",
+        "crates/collab-server/src/auth.rs",
         "crates/collab-server/src/store.rs",
         "crates/collab-server/migrations/0001_init.sql"
       ],
       "test_paths": [
         "crates/canvas-core/src/lib.rs",
         "crates/verify-harness/src/lib.rs",
-        "crates/collab-server/src/store.rs"
+        "crates/collab-server/src/store.rs",
+        "crates/collab-server/src/main.rs"
       ],
       "test_commands": [
         "cargo test -p canvas-core",
@@ -211,7 +213,10 @@
         "pub enum SaveStatus",
         "pub struct ProjectEnvelope",
         "pub struct ProjectStore",
+        "pub struct AuthRegistry",
+        "pub enum Role",
         "close_and_reopen_replay_matches_live_state_hash",
+        "viewer_write_and_client_id_spoofing_rejected_without_mutating_hash",
         "prop_project_isolation_never_leaks"
       ],
       "verification_gates": ["unit_tests", "proptest", "dst_simulation", "integration_smoke"]
