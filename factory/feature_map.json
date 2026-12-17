@@ -120,10 +120,21 @@
       "verification_gates": ["unit_tests", "proptest"]
     },
     {
+      "id": "F1.3",
+      "phase": 1,
+      "day_range": [7, 12],
+      "title": "Multi-Project Registry, Isolated Rooms & Per-Project Saved Status",
+      "owner": "crates/collab-server",
+      "status": "planned",
+      "paths": [],
+      "required_symbols": [],
+      "verification_gates": ["unit_tests", "proptest", "dst_simulation", "integration_smoke"]
+    },
+    {
       "id": "F2.1",
       "phase": 2,
       "day_range": [12, 18],
-      "title": "CRDT Snapshot Compaction, Reconnect Catch-Up & Presence Cursors",
+      "title": "Per-Project CRDT Snapshot Compaction, Reconnect Catch-Up & Presence Cursors",
       "owner": "crates/collab-server",
       "status": "planned",
       "paths": [],
