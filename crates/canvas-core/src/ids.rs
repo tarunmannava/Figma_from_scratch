@@ -2,6 +2,36 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Validated, deterministic identifier for an isolated project/document.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct ProjectId(String);
+
+impl ProjectId {
+    /// Validates and constructs a [`ProjectId`] (ASCII alphanumeric, `-`, `_`, `1..=64` chars).
+    ///
+    /// Returns `None` if empty, too long, or containing unsafe characters (such as `/` or `..`).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        if raw.is_empty() || raw.len() > 64 {
+            return None;
+        }
+        if raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            Some(Self(raw.to_string()))
+        } else {
+            None
+        }
+    }
+
+    /// Returns the underlying string slice.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Unique identifier for a participating client or server replica.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ClientId(pub u64);

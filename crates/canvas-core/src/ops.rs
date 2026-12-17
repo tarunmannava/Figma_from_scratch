@@ -17,6 +17,18 @@ pub enum CoreError {
     /// Size dimensions must be non-negative.
     #[error("negative node dimension")]
     NegativeDimension,
+    /// Project identifier is empty or contains disallowed characters.
+    #[error("invalid project id")]
+    InvalidProjectId,
+    /// Target project does not exist in the registry.
+    #[error("project not found")]
+    ProjectNotFound,
+    /// Project already exists in the registry.
+    #[error("project already exists")]
+    DuplicateProject,
+    /// Operation envelope targeted a different project than the receiver.
+    #[error("project mismatch")]
+    ProjectMismatch,
 }
 
 /// Local user intent submitted by UI or tool controllers.
@@ -262,16 +274,33 @@ impl Document {
 
     /// Computes a deterministic 64-bit FNV-1a hash of the canonical scene state.
     ///
-    /// Used by verification harnesses and DST replicas to prove exact convergence.
+    /// Hashes every node record in deterministic `BTreeMap` order directly from
+    /// canonical bytes (never silently swallowing serialization failures).
     #[must_use]
     pub fn state_hash(&self) -> u64 {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        let bytes = serde_json::to_vec(&self.scene).unwrap_or_default();
-        for b in bytes {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        let mut h = Fnv1a64::new();
+        h.write_u64(self.scene.nodes.len() as u64);
+        for (id, rec) in &self.scene.nodes {
+            h.write_u64(id.client.0);
+            h.write_u64(id.seq);
+            h.write_opt_op_id(rec.created_at);
+            h.write_opt_op_id(rec.deleted_at);
+            h.write_opt_op_id(rec.kind.stamp);
+            h.write_u8(match rec.kind.value {
+                NodeKind::Rectangle => 1,
+                NodeKind::Ellipse => 2,
+                NodeKind::Frame => 3,
+            });
+            h.write_opt_op_id(rec.position.stamp);
+            h.write_f64(rec.position.value[0]);
+            h.write_f64(rec.position.value[1]);
+            h.write_opt_op_id(rec.size.stamp);
+            h.write_f64(rec.size.value[0]);
+            h.write_f64(rec.size.value[1]);
+            h.write_opt_op_id(rec.z_index.stamp);
+            h.write_bytes(&rec.z_index.value.to_le_bytes());
         }
-        hash
+        h.finish()
     }
 
     fn mint_op_id(&mut self) -> OpId {
@@ -297,5 +326,52 @@ fn validate_size(size: [f64; 2]) -> Result<(), CoreError> {
         Err(CoreError::NegativeDimension)
     } else {
         Ok(())
+    }
+}
+
+struct Fnv1a64(u64);
+
+impl Fnv1a64 {
+    const fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    fn write_u8(&mut self, v: u8) {
+        self.write_bytes(&[v]);
+    }
+
+    fn write_u64(&mut self, v: u64) {
+        self.write_bytes(&v.to_le_bytes());
+    }
+
+    fn write_f64(&mut self, v: f64) {
+        let canonical = if v == 0.0 {
+            0.0f64.to_bits()
+        } else {
+            v.to_bits()
+        };
+        self.write_u64(canonical);
+    }
+
+    fn write_opt_op_id(&mut self, stamp: Option<OpId>) {
+        match stamp {
+            Some(op) => {
+                self.write_u8(1);
+                self.write_u64(op.clock.0);
+                self.write_u64(op.client.0);
+            }
+            None => self.write_u8(0),
+        }
+    }
+
+    const fn finish(self) -> u64 {
+        self.0
     }
 }

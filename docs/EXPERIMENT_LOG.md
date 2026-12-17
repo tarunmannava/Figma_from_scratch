@@ -90,6 +90,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 007 — `F1.3` Slice 1: Pure Multi-Project Registry & `SaveStatus` State Machine (`canvas-core`)
+- **Status**: Ready to commit & push
+- **Goal**: Introduce `ProjectId` (path-traversal validated), `ProjectEnvelope`, `SaveStatus` (`Saved` / `UnsavedChanges` / `Saving` / `SaveError`), and `WorkspaceStore` in `canvas-core` with cross-project isolation proofs.
+- **Verification Run**:
+  - `cargo test -p canvas-core` (4/4 tests, including `project_id_validation_rejects_unsafe_paths` and `save_status_tracks_edits_and_inflight_races`)
+  - `cargo test -p verify-harness` (5/5 tests, including `prop_project_isolation_never_leaks` and `prop_state_hash_changes_on_create_and_move`)
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+- **What Verification Caught & How We Improved**:
+  1. **Critical silent bug in `Document::state_hash()`**: `save_status_tracks_edits_and_inflight_races` failed immediately because `serde_json::to_vec(&self.scene)` silently errored on non-string `NodeId` map keys in `BTreeMap<NodeId, NodeRecord>` and `.unwrap_or_default()` swallowed the error, causing every non-empty scene to produce the same constant FNV-1a seed hash. *Improvement*: replaced JSON-based hashing with direct canonical byte hashing (`Fnv1a64`) over `BTreeMap` entries, removed unused `serde_json` from `canvas-core`, and added `prop_state_hash_changes_on_create_and_move` in `verify-harness`.
+  2. **In-flight save race condition**: `ack_persisted(acked_hash)` checks `doc.state_hash() == persisted_hash` so newer local edits during an in-flight save stay `UnsavedChanges`.
+  3. **Cross-project & path-traversal safety**: Enforced ASCII `[A-Za-z0-9_-]` (`1..=64`) validation in `ProjectId::parse` and `CoreError::ProjectMismatch` rejection inside `ProjectEntry::apply_envelope`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

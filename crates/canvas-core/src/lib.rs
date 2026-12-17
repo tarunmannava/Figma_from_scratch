@@ -8,11 +8,13 @@
 pub mod geometry;
 pub mod ids;
 pub mod ops;
+pub mod project;
 pub mod scene;
 
 pub use geometry::{Camera, Rect, Vec2};
-pub use ids::{ClientId, LamportClock, NodeId, OpId};
+pub use ids::{ClientId, LamportClock, NodeId, OpId, ProjectId};
 pub use ops::{Command, CoreError, Document, Op, OpPayload};
+pub use project::{ProjectEntry, ProjectEnvelope, ProjectSummary, SaveStatus, WorkspaceStore};
 pub use scene::{NodeKind, NodeRecord, SceneGraph, VisibleNode};
 
 #[cfg(test)]
@@ -79,6 +81,89 @@ mod tests {
             assert!(b.apply_op(&o2).is_ok());
             assert!(b.apply_op(&o1).is_ok());
             assert_eq!(a.state_hash(), b.state_hash());
+        }
+    }
+
+    #[test]
+    fn project_id_validation_rejects_unsafe_paths() {
+        assert!(ProjectId::parse("proj-alpha_1").is_some());
+        assert!(ProjectId::parse("").is_none());
+        assert!(ProjectId::parse("../secret").is_none());
+        assert!(ProjectId::parse("a/b").is_none());
+        assert!(ProjectId::parse("has space").is_none());
+    }
+
+    #[test]
+    fn save_status_tracks_edits_and_inflight_races() {
+        let mut ws = WorkspaceStore::new(ClientId(1));
+        assert!(ws.create_project("proj-a", "Alpha").is_ok());
+        assert!(ws.create_project("proj-b", "Beta").is_ok());
+
+        let Some(proj_a) = ProjectId::parse("proj-a") else {
+            return;
+        };
+        let Some(proj_b) = ProjectId::parse("proj-b") else {
+            return;
+        };
+
+        let b_hash_before = ws.get(&proj_b).map(|p| p.doc.state_hash());
+        let env_a = ws.dispatch(
+            &proj_a,
+            &Command::CreateNode {
+                kind: NodeKind::Rectangle,
+                x: 0.0,
+                y: 0.0,
+                width: 50.0,
+                height: 50.0,
+                z_index: 1,
+            },
+        );
+        assert!(env_a.is_ok());
+        assert_eq!(
+            ws.get(&proj_a).map(|p| p.save_status),
+            Some(SaveStatus::UnsavedChanges)
+        );
+        assert_eq!(
+            ws.get(&proj_b).map(|p| p.save_status),
+            Some(SaveStatus::Saved)
+        );
+        assert_eq!(ws.get(&proj_b).map(|p| p.doc.state_hash()), b_hash_before);
+
+        // Cross-project envelope must be rejected cleanly.
+        if let Ok(env) = env_a {
+            if let Some(entry_b) = ws.get_mut(&proj_b) {
+                assert_eq!(
+                    entry_b.apply_envelope(&env),
+                    Err(CoreError::ProjectMismatch)
+                );
+            }
+        }
+
+        // Simulate save in flight while another edit occurs before ack arrives.
+        let hash_v1 = ws.get(&proj_a).map_or(0, |p| p.doc.state_hash());
+        if let Some(entry_a) = ws.get_mut(&proj_a) {
+            entry_a.mark_saving();
+            assert_eq!(entry_a.save_status, SaveStatus::Saving);
+        }
+        assert!(ws
+            .dispatch(
+                &proj_a,
+                &Command::CreateNode {
+                    kind: NodeKind::Ellipse,
+                    x: 10.0,
+                    y: 10.0,
+                    width: 40.0,
+                    height: 40.0,
+                    z_index: 2,
+                },
+            )
+            .is_ok());
+        if let Some(entry_a) = ws.get_mut(&proj_a) {
+            entry_a.ack_persisted(hash_v1);
+            assert_eq!(entry_a.save_status, SaveStatus::UnsavedChanges);
+            let hash_v2 = entry_a.doc.state_hash();
+            entry_a.ack_persisted(hash_v2);
+            assert_eq!(entry_a.save_status, SaveStatus::Saved);
         }
     }
 }
