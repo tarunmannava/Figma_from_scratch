@@ -134,6 +134,42 @@ def check_feature_map() -> tuple[list[str], list[dict[str, Any]]]:
     return errors, active_features
 
 
+def check_vision_and_backlog(valid_feature_ids: set[str]) -> list[str]:
+    errors: list[str] = []
+    vision_path = ROOT / "VISION.md"
+    if not vision_path.exists():
+        errors.append("Missing VISION.md at repository root")
+
+    for role in ("architect.md", "executor.md", "critic.md", "retrospective.md"):
+        role_path = ROOT / ".agents" / "roles" / role
+        if not role_path.exists():
+            errors.append(f"Missing agent role spec: .agents/roles/{role}")
+
+    backlog_path = ROOT / "factory" / "BACKLOG.json"
+    if not backlog_path.exists():
+        errors.append("Missing factory/BACKLOG.json")
+        return errors
+
+    data = load_json(backlog_path)
+    max_retries = data.get("max_critic_retries", 3)
+    valid_statuses = {"todo", "in_progress", "critic_failed", "done"}
+    for task in data.get("tasks", []):
+        tid = task.get("id", "<unknown>")
+        fid = task.get("feature_id")
+        if fid not in valid_feature_ids:
+            errors.append(f"BACKLOG task {tid}: unknown feature_id '{fid}'")
+        status = task.get("status")
+        if status not in valid_statuses:
+            errors.append(f"BACKLOG task {tid}: invalid status '{status}'")
+        retries = task.get("retry_count", 0)
+        if not isinstance(retries, int) or retries < 0 or retries > max_retries:
+            errors.append(f"BACKLOG task {tid}: retry_count {retries} exceeds max_critic_retries {max_retries}")
+        if not task.get("acceptance_criteria"):
+            errors.append(f"BACKLOG task {tid}: requires non-empty acceptance_criteria")
+
+    return errors
+
+
 def check_boundaries() -> list[str]:
     errors: list[str] = []
     boundaries_path = ROOT / "factory" / "boundaries.json"
@@ -319,6 +355,9 @@ def main() -> int:
 
     fmap_errors, active_features = check_feature_map()
     errors.extend(fmap_errors)
+    fmap_data = load_json(ROOT / "factory" / "feature_map.json") if (ROOT / "factory" / "feature_map.json").exists() else {}
+    valid_fids = {f.get("id") for f in fmap_data.get("features", []) if isinstance(f, dict) and f.get("id")}
+    errors.extend(check_vision_and_backlog(valid_fids))
     errors.extend(check_boundaries())
     formal_errors, formal_notes = check_formal_specs()
     errors.extend(formal_errors)

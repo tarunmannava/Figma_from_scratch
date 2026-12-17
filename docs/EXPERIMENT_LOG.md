@@ -116,6 +116,16 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 009 — Externalized Multi-Agent Cycle (`VISION.md`, `BACKLOG.json`, `.agents/roles/`)
+- **Status**: Ready to commit & push
+- **Goal**: Eliminate reliance on chat history across sessions by externalizing product vision (`VISION.md`), atomic sprint backlog (`factory/BACKLOG.json`), and the 4 narrow-context agent roles (`architect`, `executor`, `critic`, `retrospective` in `.agents/roles/`), enforced by `scripts/factory_check.py`.
+- **Verification Run**:
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+- **What Verification Caught & How We Improved**:
+  1. **Cross-file drift guard**: Added `check_vision_and_backlog` in `scripts/factory_check.py` so every `BACKLOG.json` task must map to a real `feature_id` in `feature_map.json`, carry `acceptance_criteria`, and obey `retry_count <= max_critic_retries` (3).
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

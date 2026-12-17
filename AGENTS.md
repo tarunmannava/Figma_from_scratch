@@ -39,3 +39,12 @@ Never write throwaway, hardcoded Playwright click-scripts from scratch for UI te
    - Register every new or modified `.rs`/`.ts`/`.tsx` source and test file under its feature's `paths` / `test_paths` in `factory/feature_map.json`, along with the exact `test_commands` that verify it (`scripts/factory_check.py` fails on any unmapped file or missing `test_commands`).
    - Run `python3 scripts/factory_check.py --run-gates`.
    - Record what verification caught and what improved in `docs/EXPERIMENT_LOG.md` before committing.
+
+## 3. Multi-Agent Cycle & Persistent State
+- **Never rely on chat memory**: Read `VISION.md` and `factory/BACKLOG.json` at session start.
+- **Role separation** (`.agents/roles/`):
+  1. **Architect** (`architect.md`) keeps `factory/BACKLOG.json` populated for the active sprint only.
+  2. **Executor** (`executor.md`) pulls **one** `todo`/`critic_failed` task with narrow `files_scope`.
+  3. **Critic** (`critic.md`) verifies `make check` + `acceptance_criteria` + negative tests (max **3 retries** before escalating to human).
+  4. **Retrospective** (`retrospective.md`) runs when `tasks_since_retro >= retro_every_n_tasks` (or at sprint end) to challenge and version-control `VISION.md` and `factory/BACKLOG.json`.
+- **Human Checkpoints**: Pause for approval at sprint/phase ends, after 3 Critic failures, or before modifying `VISION.md` core invariants.

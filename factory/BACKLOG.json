@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "active_sprint": "Phase 1 — Multi-Project Foundation & Interactive Canvas",
+  "max_critic_retries": 3,
+  "tasks_since_retro": 2,
+  "retro_every_n_tasks": 5,
+  "tasks": [
+    {
+      "id": "T001",
+      "feature_id": "F1.3",
+      "title": "Core multi-project registry, ProjectId validation, & SaveStatus state machine",
+      "status": "done",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/canvas-core/src/ids.rs",
+        "crates/canvas-core/src/ops.rs",
+        "crates/canvas-core/src/project.rs",
+        "crates/verify-harness/src/lib.rs"
+      ],
+      "acceptance_criteria": [
+        "ProjectId::parse rejects empty, >64 chars, '/', '..', and whitespace",
+        "Cross-project envelopes return CoreError::ProjectMismatch",
+        "proptest proves Project A mutations never alter Project B state_hash or SaveStatus"
+      ]
+    },
+    {
+      "id": "T002",
+      "feature_id": "F1.3",
+      "title": "Embedded SQLite ProjectStore, forward migration 0001_init.sql, & replay proof",
+      "status": "done",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/collab-server/migrations/0001_init.sql",
+        "crates/collab-server/src/store.rs",
+        "crates/collab-server/src/lib.rs"
+      ],
+      "acceptance_criteria": [
+        "Parameterized SQL queries only (no dynamic SQL formatting)",
+        "Close and reopen SQLite DB replays snapshot + tail ops to exact live state_hash",
+        "Duplicate OpIds are idempotent via UNIQUE constraint"
+      ]
+    },
+    {
+      "id": "T003",
+      "feature_id": "F1.3",
+      "title": "Project-scoped versioned REST/WS APIs, auth/role enforcement, & adversarial tests",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/collab-server/src/main.rs",
+        "crates/collab-server/src/auth.rs",
+        "docs/API_AND_SECURITY.md"
+      ],
+      "acceptance_criteria": [
+        "Routes scoped to /api/v1/projects, /api/v1/projects/:id, /api/v1/projects/:id/snapshots, and /ws/v1/projects/:id",
+        "Server derives ClientId/UserId from auth token and rejects client_id spoofing",
+        "Viewer role cannot submit ops; >64 KiB frames rejected cleanly",
+        "Adversarial tests prove unauthenticated, cross-project, viewer-write, and spoofed-client calls fail without changing state_hash"
+      ]
+    },
+    {
+      "id": "T004",
+      "feature_id": "F1.3",
+      "title": "Multi-project switcher & per-project SaveStatus badge in WASM + Web + Bombadil",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/canvas-wasm/src/lib.rs",
+        "web/src/bridge/protocol.ts",
+        "web/src/bridge/engine.ts",
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "Users can create/switch between multiple projects with independent node lists and SaveStatus badges",
+        "Bombadil property invariant proves switching projects never leaks nodes or corrupts SaveStatus"
+      ]
+    },
+    {
+      "id": "T005",
+      "feature_id": "F1.2",
+      "title": "Drag-to-move and resize selected shapes on canvas via typed Commands",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/canvas-core/src/ops.rs",
+        "web/src/ui/app.ts",
+        "web/src/renderer/canvas2d.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "Dragging a selected shape updates coordinates through MoveNode Command in canvas-core",
+        "Inspector X/Y/W/H updates live and state_hash changes deterministically"
+      ]
+    }
+  ]
+}
