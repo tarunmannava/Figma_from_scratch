@@ -219,6 +219,21 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 017 — `T008` (`F2.1` Slice 2): Ephemeral Collaborator Cursors & Selection Presence
+- **Status**: Verified & committed (`T008` PASS, attempt 1/3)
+- **Goal**: Add ephemeral WebSocket `presence` / `presence_leave` awareness routing in `collab-server` (Viewer-enabled, origin-suppressed, server-stamped `client_id`/`user_id`, strictly separated from SQLite `project_ops`), `CollabSyncClient` presence send/receive/clear APIs (`web/src/bridge/sync.ts`), and Canvas2D remote cursor + selection outline rendering (`web/src/renderer/canvas2d.ts`).
+- **Verification Run**:
+  - `zsh -lc 'make check'` (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+  - `cargo test -p collab-server` (3 store + 6 main tests passed, including `cursor_presence_is_ephemeral_viewer_aware_and_isolated` and `presence_rejects_spoofed_client_id_and_preserves_viewer_op_restriction`)
+  - `node web/tests/contract/presence_contract.mjs` (verifies `sendPresence`, cross-project isolation, finite coordinate validation, `SaveStatus::Saved` / `stateHash` invariance, `renderScene` remote cursor & selection rendering, `presence_leave`, and disconnect cleanup)
+  - `bash scripts/run_bombadil_smoke.sh` (verifies `hoverOnCanvas()` and tightened `statusNeverCorrupt` format alongside all workbench invariants)
+- **What Verification Caught / Observed**:
+  - `make check` passed on attempt 1 with `0` catches (`[]`). Verified SQLite `project_ops` stays empty, `SaveStatus` stays `Saved`, `state_hash()` stays invariant, Viewer can emit presence while Viewer op writes remain rejected (`viewer_read_only`), and `client_id` spoofing is rejected (`client_id_spoofed`).
+- **How We Improved**:
+  - Separated ephemeral room broadcast (`RoomEvent` with `origin_conn_id` filtering) from persistent op-log appending, added client-side presence isolation/cleanup in `CollabSyncClient`, and added `presence_contract.mjs` under `F2.1` in `factory/feature_map.json`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

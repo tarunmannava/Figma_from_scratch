@@ -275,21 +275,27 @@
       "owner": "crates/collab-server",
       "status": "scaffolded",
       "paths": [
+        "crates/collab-server/src/main.rs",
         "web/src/bridge/protocol.ts",
         "web/src/bridge/engine.ts",
         "web/src/bridge/sync.ts",
+        "web/src/renderer/canvas2d.ts",
         "web/src/ui/app.ts"
       ],
       "test_paths": [
+        "crates/collab-server/src/main.rs",
         "web/tests/contract/sync_scenarios.ts",
         "web/tests/contract/sync_contract.mjs",
+        "web/tests/contract/presence_contract.mjs",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "test_commands": [
+        "cargo test -p collab-server",
         "npm --prefix web run lint",
         "npm --prefix web run typecheck",
         "npm --prefix web run build",
         "node web/tests/contract/sync_contract.mjs",
+        "node web/tests/contract/presence_contract.mjs",
         "bash scripts/run_bombadil_smoke.sh"
       ],
       "required_symbols": [
@@ -297,7 +303,13 @@
         "interface WsAckResponse",
         "applyProjectEnvelopeJson",
         "runSyncScenarios",
-        "activeOptionDirtyMarkerMatchesSaveStatus"
+        "activeOptionDirtyMarkerMatchesSaveStatus",
+        "handle_presence_frame",
+        "sendPresence",
+        "getRemotePresence",
+        "interface CollaboratorCursor",
+        "cursor_presence_is_ephemeral_viewer_aware_and_isolated",
+        "hoverOnCanvas"
       ],
       "verification_gates": ["dst_simulation", "integration_smoke", "typecheck", "boundary_lint", "bombadil_ui"]
     },

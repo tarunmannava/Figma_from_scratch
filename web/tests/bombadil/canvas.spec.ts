@@ -43,10 +43,24 @@ const dragOnCanvas = registerCustomAction("dragOnCanvas", async (document, windo
   );
 });
 
+const hoverOnCanvas = registerCustomAction("hoverOnCanvas", async (document, window) => {
+  const canvas = document.getElementById("viewport");
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  window.dispatchEvent(
+    new PointerEvent("pointermove", {
+      bubbles: true,
+      clientX: rect.left + 80,
+      clientY: rect.top + 95,
+    }),
+  );
+});
+
 export const actions = weighted([
-  [7, defaultActions],
+  [6, defaultActions],
   [2, cycleProject()],
   [2, dragOnCanvas()],
+  [2, hoverOnCanvas()],
 ]);
 
 const workbenchState = extract((state) => {
@@ -111,7 +125,11 @@ export const canvasNeverCollapses = always(() => {
 
 export const statusNeverCorrupt = always(() => {
   const text = statusText.current;
+  const validFormat =
+    !text.startsWith("nodes:") ||
+    /^nodes:\s*\d+\s*\|\s*hash:\s*[0-9a-f]{16}$/.test(text);
   return (
+    validFormat &&
     !text.includes("NaN") &&
     !text.includes("undefined") &&
     !text.includes("fallback-")

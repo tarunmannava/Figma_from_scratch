@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::ops::ControlFlow;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -16,7 +18,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use canvas_core::{Op, ProjectEnvelope, ProjectId, ProjectSummary, SaveStatus, VisibleNode};
+use canvas_core::{
+    NodeId, Op, ProjectEnvelope, ProjectId, ProjectSummary, SaveStatus, VisibleNode,
+};
 use collab_server::auth::{
     ApiError, AuthRegistry, Role, SessionIdentity, MAX_HTTP_BODY_BYTES, MAX_WS_FRAME_BYTES,
 };
@@ -26,10 +30,17 @@ use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 #[derive(Clone)]
+struct RoomEvent {
+    origin_conn_id: Option<u64>,
+    payload: String,
+}
+
+#[derive(Clone)]
 struct AppState {
     store: Arc<ProjectStore>,
     auth: Arc<AuthRegistry>,
-    rooms: Arc<Mutex<BTreeMap<ProjectId, broadcast::Sender<String>>>>,
+    rooms: Arc<Mutex<BTreeMap<ProjectId, broadcast::Sender<RoomEvent>>>>,
+    next_conn_id: Arc<AtomicU64>,
 }
 
 #[derive(Serialize)]
@@ -96,11 +107,46 @@ struct WsAckResponse {
     newly_applied: bool,
 }
 
+#[derive(Deserialize)]
+struct PresenceInput {
+    #[serde(default)]
+    client_id: Option<u64>,
+    x: f64,
+    y: f64,
+    #[serde(default)]
+    selected_id: Option<NodeId>,
+}
+
+#[derive(Deserialize)]
+struct PresenceLeaveInput {
+    #[serde(default)]
+    client_id: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct WsPresenceBroadcast {
+    kind: &'static str,
+    project_id: String,
+    client_id: u64,
+    user_id: String,
+    x: f64,
+    y: f64,
+    selected_id: Option<NodeId>,
+}
+
+#[derive(Serialize)]
+struct WsPresenceLeaveBroadcast {
+    kind: &'static str,
+    project_id: String,
+    client_id: u64,
+}
+
 fn new_app_state(store: ProjectStore, auth: AuthRegistry) -> AppState {
     AppState {
         store: Arc::new(store),
         auth: Arc::new(auth),
         rooms: Arc::new(Mutex::new(BTreeMap::new())),
+        next_conn_id: Arc::new(AtomicU64::new(1)),
     }
 }
 
@@ -252,82 +298,221 @@ async fn ws_project_handler(
         }))
 }
 
-async fn handle_project_socket(
-    mut socket: WebSocket,
+struct WsConnCtx {
+    socket: WebSocket,
     state: AppState,
     project_id: ProjectId,
     identity: SessionIdentity,
     role: Role,
-    room_tx: broadcast::Sender<String>,
+    room_tx: broadcast::Sender<RoomEvent>,
+    conn_id: u64,
+    sent_presence: bool,
+}
+
+async fn handle_project_socket(
+    socket: WebSocket,
+    state: AppState,
+    project_id: ProjectId,
+    identity: SessionIdentity,
+    role: Role,
+    room_tx: broadcast::Sender<RoomEvent>,
 ) {
+    let conn_id = state.next_conn_id.fetch_add(1, Ordering::Relaxed);
     let mut rx = room_tx.subscribe();
+    let mut ctx = WsConnCtx {
+        socket,
+        state,
+        project_id,
+        identity,
+        role,
+        room_tx,
+        conn_id,
+        sent_presence: false,
+    };
 
     loop {
         tokio::select! {
-            incoming = socket.recv() => {
+            incoming = ctx.socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
-                        if text.len() > MAX_WS_FRAME_BYTES {
-                            let err = ApiError::bad_request("frame_too_large", "message exceeds 64 KiB limit");
-                            let _ = socket.send(Message::Text(err.to_json_string())).await;
+                        if matches!(handle_ws_text_frame(&mut ctx, text).await, ControlFlow::Break(())) {
                             break;
-                        }
-                        if !role.can_write() {
-                            let err = ApiError::forbidden("viewer_read_only", "viewer role cannot mutate project");
-                            let _ = socket.send(Message::Text(err.to_json_string())).await;
-                            continue;
-                        }
-                        let Ok(op) = serde_json::from_str::<Op>(&text) else {
-                            let err = ApiError::bad_request("invalid_op_json", "malformed op payload");
-                            let _ = socket.send(Message::Text(err.to_json_string())).await;
-                            continue;
-                        };
-                        if op.id.client != identity.client_id {
-                            let err = ApiError::forbidden("client_id_spoofed", "op client_id does not match session");
-                            let _ = socket.send(Message::Text(err.to_json_string())).await;
-                            continue;
-                        }
-                        let envelope = ProjectEnvelope {
-                            project_id: project_id.clone(),
-                            op,
-                        };
-                        match state.store.append_op(&envelope) {
-                            Ok(res) => {
-                                let ack = WsAckResponse {
-                                    kind: "ack",
-                                    project_id: project_id.as_str().to_string(),
-                                    head_seq: res.head_seq,
-                                    state_hash: format!("{:016x}", res.state_hash),
-                                    newly_applied: res.newly_applied,
-                                };
-                                if let Ok(ack_json) = serde_json::to_string(&ack) {
-                                    let _ = socket.send(Message::Text(ack_json)).await;
-                                }
-                                if res.newly_applied {
-                                    let _ = room_tx.send(text);
-                                }
-                            }
-                            Err(err) => {
-                                let api_err = ApiError::from(err);
-                                let _ = socket.send(Message::Text(api_err.to_json_string())).await;
-                            }
                         }
                     }
                     Some(Ok(Message::Binary(_))) => {
                         let err = ApiError::bad_request("unsupported_binary", "binary frames not supported");
-                        let _ = socket.send(Message::Text(err.to_json_string())).await;
+                        let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
                     }
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                     _ => {}
                 }
             }
             broadcast_msg = rx.recv() => {
-                if let Ok(msg) = broadcast_msg {
-                    if socket.send(Message::Text(msg)).await.is_err() {
+                if let Ok(event) = broadcast_msg {
+                    if event.origin_conn_id == Some(ctx.conn_id) {
+                        continue;
+                    }
+                    if ctx.socket.send(Message::Text(event.payload)).await.is_err() {
                         break;
                     }
                 }
             }
+        }
+    }
+
+    if ctx.sent_presence {
+        broadcast_presence_leave(&ctx);
+    }
+}
+
+async fn handle_ws_text_frame(ctx: &mut WsConnCtx, text: String) -> ControlFlow<()> {
+    if text.len() > MAX_WS_FRAME_BYTES {
+        let err = ApiError::bad_request("frame_too_large", "message exceeds 64 KiB limit");
+        let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+        return ControlFlow::Break(());
+    }
+
+    let Ok(raw_val) = serde_json::from_str::<serde_json::Value>(&text) else {
+        let err = ApiError::bad_request("invalid_op_json", "malformed op payload");
+        let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+        return ControlFlow::Continue(());
+    };
+
+    match raw_val.get("kind").and_then(serde_json::Value::as_str) {
+        Some("presence") => {
+            handle_presence_frame(ctx, raw_val).await;
+            return ControlFlow::Continue(());
+        }
+        Some("presence_leave") => {
+            handle_presence_leave_frame(ctx, raw_val).await;
+            return ControlFlow::Continue(());
+        }
+        _ => {}
+    }
+
+    handle_op_frame(ctx, raw_val, text).await;
+    ControlFlow::Continue(())
+}
+
+async fn handle_presence_frame(ctx: &mut WsConnCtx, raw_val: serde_json::Value) {
+    let Ok(input) = serde_json::from_value::<PresenceInput>(raw_val) else {
+        let err = ApiError::bad_request("invalid_presence", "malformed presence payload");
+        let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+        return;
+    };
+    if let Some(claimed) = input.client_id {
+        if claimed != ctx.identity.client_id.0 {
+            let err = ApiError::forbidden(
+                "client_id_spoofed",
+                "presence client_id does not match session",
+            );
+            let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+            return;
+        }
+    }
+    if !input.x.is_finite() || !input.y.is_finite() {
+        let err = ApiError::bad_request("invalid_presence", "cursor coordinates must be finite");
+        let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+        return;
+    }
+
+    let msg = WsPresenceBroadcast {
+        kind: "presence",
+        project_id: ctx.project_id.as_str().to_string(),
+        client_id: ctx.identity.client_id.0,
+        user_id: ctx.identity.user_id.clone(),
+        x: input.x,
+        y: input.y,
+        selected_id: input.selected_id,
+    };
+    if let Ok(payload) = serde_json::to_string(&msg) {
+        ctx.sent_presence = true;
+        let _ = ctx.room_tx.send(RoomEvent {
+            origin_conn_id: Some(ctx.conn_id),
+            payload,
+        });
+    }
+}
+
+async fn handle_presence_leave_frame(ctx: &mut WsConnCtx, raw_val: serde_json::Value) {
+    let Ok(input) = serde_json::from_value::<PresenceLeaveInput>(raw_val) else {
+        let err = ApiError::bad_request("invalid_presence", "malformed presence leave payload");
+        let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+        return;
+    };
+    if let Some(claimed) = input.client_id {
+        if claimed != ctx.identity.client_id.0 {
+            let err = ApiError::forbidden(
+                "client_id_spoofed",
+                "presence client_id does not match session",
+            );
+            let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+            return;
+        }
+    }
+    ctx.sent_presence = false;
+    broadcast_presence_leave(ctx);
+}
+
+fn broadcast_presence_leave(ctx: &WsConnCtx) {
+    let msg = WsPresenceLeaveBroadcast {
+        kind: "presence_leave",
+        project_id: ctx.project_id.as_str().to_string(),
+        client_id: ctx.identity.client_id.0,
+    };
+    if let Ok(payload) = serde_json::to_string(&msg) {
+        let _ = ctx.room_tx.send(RoomEvent {
+            origin_conn_id: Some(ctx.conn_id),
+            payload,
+        });
+    }
+}
+
+async fn handle_op_frame(ctx: &mut WsConnCtx, raw_val: serde_json::Value, text: String) {
+    if !ctx.role.can_write() {
+        let err = ApiError::forbidden("viewer_read_only", "viewer role cannot mutate project");
+        let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+        return;
+    }
+    let Ok(op) = serde_json::from_value::<Op>(raw_val) else {
+        let err = ApiError::bad_request("invalid_op_json", "malformed op payload");
+        let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+        return;
+    };
+    if op.id.client != ctx.identity.client_id {
+        let err = ApiError::forbidden("client_id_spoofed", "op client_id does not match session");
+        let _ = ctx.socket.send(Message::Text(err.to_json_string())).await;
+        return;
+    }
+    let envelope = ProjectEnvelope {
+        project_id: ctx.project_id.clone(),
+        op,
+    };
+    match ctx.state.store.append_op(&envelope) {
+        Ok(res) => {
+            let ack = WsAckResponse {
+                kind: "ack",
+                project_id: ctx.project_id.as_str().to_string(),
+                head_seq: res.head_seq,
+                state_hash: format!("{:016x}", res.state_hash),
+                newly_applied: res.newly_applied,
+            };
+            if let Ok(ack_json) = serde_json::to_string(&ack) {
+                let _ = ctx.socket.send(Message::Text(ack_json)).await;
+            }
+            if res.newly_applied {
+                let _ = ctx.room_tx.send(RoomEvent {
+                    origin_conn_id: None,
+                    payload: text,
+                });
+            }
+        }
+        Err(err) => {
+            let api_err = ApiError::from(err);
+            let _ = ctx
+                .socket
+                .send(Message::Text(api_err.to_json_string()))
+                .await;
         }
     }
 }
@@ -340,7 +525,7 @@ fn parse_project_id(raw: &str) -> Result<ProjectId, ApiError> {
 fn room_sender(
     state: &AppState,
     project_id: &ProjectId,
-) -> Result<broadcast::Sender<String>, ApiError> {
+) -> Result<broadcast::Sender<RoomEvent>, ApiError> {
     let mut rooms = state.rooms.lock().map_err(|_| ApiError {
         status: StatusCode::INTERNAL_SERVER_ERROR,
         code: "room_lock_poisoned",
@@ -741,5 +926,211 @@ mod tests {
         let (health_st, health_body) = http_call(addr, "GET", "/health", None, None).await;
         assert_eq!(health_st, 200);
         assert!(health_body.contains("\"status\":\"ok\""));
+    }
+
+    async fn spawn_file_test_server(
+    ) -> Option<(tempfile::TempDir, std::path::PathBuf, SocketAddr, AppState)> {
+        let dir = tempfile::tempdir().ok()?;
+        let db_path = dir.path().join("presence_test.db");
+        let store = ProjectStore::open_file(&db_path).ok()?;
+        let auth = AuthRegistry::new(vec!["http://127.0.0.1:4173".to_string()]);
+        let state = new_app_state(store, auth);
+        let app = build_router(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.ok()?;
+        let addr = listener.local_addr().ok()?;
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Some((dir, db_path, addr, state))
+    }
+
+    async fn next_text_within<S>(stream: &mut S, millis: u64) -> Option<String>
+    where
+        S: StreamExt<Item = Result<ClientMsg, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    {
+        let msg = tokio::time::timeout(std::time::Duration::from_millis(millis), stream.next())
+            .await
+            .ok()??;
+        match msg {
+            Ok(ClientMsg::Text(text)) => Some(text),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn cursor_presence_is_ephemeral_viewer_aware_and_isolated() {
+        let Some((_dir, db_path, addr, state)) = spawn_file_test_server().await else {
+            return;
+        };
+        assert!(state.store.create_project("proj-a", "Alpha").is_ok());
+        assert!(state.store.create_project("proj-b", "Beta").is_ok());
+        register_user(
+            &state,
+            "tok-editor",
+            "editor",
+            10,
+            vec![("proj-a", Role::Editor)],
+        );
+        register_user(
+            &state,
+            "tok-viewer",
+            "viewer",
+            20,
+            vec![("proj-a", Role::Viewer)],
+        );
+        register_user(
+            &state,
+            "tok-other",
+            "other",
+            30,
+            vec![("proj-b", Role::Owner)],
+        );
+
+        let Some(pid_a) = ProjectId::parse("proj-a") else {
+            return;
+        };
+        let initial_hash = state
+            .store
+            .load_project(&pid_a)
+            .map_or(0, |e| e.doc.state_hash());
+
+        let ws_url_a = format!("ws://{addr}/ws/v1/projects/proj-a");
+        let ws_url_b = format!("ws://{addr}/ws/v1/projects/proj-b");
+        let (Some(req_e), Some(req_v), Some(req_b)) = (
+            ws_request(&ws_url_a, Some("tok-editor"), Some("http://127.0.0.1:4173")),
+            ws_request(&ws_url_a, Some("tok-viewer"), Some("http://127.0.0.1:4173")),
+            ws_request(&ws_url_b, Some("tok-other"), Some("http://127.0.0.1:4173")),
+        ) else {
+            return;
+        };
+        let (Ok((mut ws_e, _)), Ok((mut ws_v, _)), Ok((mut ws_b, _))) = (
+            tokio_tungstenite::connect_async(req_e).await,
+            tokio_tungstenite::connect_async(req_v).await,
+            tokio_tungstenite::connect_async(req_b).await,
+        ) else {
+            return;
+        };
+
+        // Editor sends cursor + selection presence -> Viewer receives it; proj-b stays isolated.
+        let editor_presence =
+            r#"{"kind":"presence","x":120.5,"y":240.25,"selected_id":{"client":10,"seq":1}}"#;
+        assert!(ws_e
+            .send(ClientMsg::Text(editor_presence.to_string()))
+            .await
+            .is_ok());
+        let v_text = next_text_within(&mut ws_v, 2000).await.unwrap_or_default();
+        assert!(v_text.contains("\"kind\":\"presence\""));
+        assert!(v_text.contains("\"project_id\":\"proj-a\""));
+        assert!(v_text.contains("\"client_id\":10"));
+        assert!(v_text.contains("\"user_id\":\"editor\""));
+        assert!(v_text.contains("\"selected_id\":{\"client\":10,\"seq\":1}"));
+
+        // Viewer sends cursor awareness -> Editor receives it without mutating state_hash.
+        let viewer_presence = r#"{"kind":"presence","x":42.0,"y":84.0,"selected_id":null}"#;
+        assert!(ws_v
+            .send(ClientMsg::Text(viewer_presence.to_string()))
+            .await
+            .is_ok());
+        let e_text = next_text_within(&mut ws_e, 2000).await.unwrap_or_default();
+        assert!(e_text.contains("\"kind\":\"presence\""));
+        assert!(e_text.contains("\"client_id\":20"));
+        assert!(e_text.contains("\"user_id\":\"viewer\""));
+
+        // Disconnecting Viewer emits presence_leave to Editor.
+        let _ = ws_v.close(None).await;
+        let leave_text = next_text_within(&mut ws_e, 2000).await.unwrap_or_default();
+        assert!(leave_text.contains("\"kind\":\"presence_leave\""));
+        assert!(leave_text.contains("\"client_id\":20"));
+
+        // Project B receives zero frames from Project A.
+        assert!(next_text_within(&mut ws_b, 120).await.is_none());
+
+        // Verify SQLite project_ops has 0 rows, state_hash is unchanged, and SaveStatus is Saved.
+        if let Ok(conn) = rusqlite::Connection::open(&db_path) {
+            let op_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM project_ops WHERE project_id = ?1",
+                    rusqlite::params!["proj-a"],
+                    |row| row.get(0),
+                )
+                .unwrap_or(-1);
+            assert_eq!(op_count, 0);
+        }
+        if let Ok(entry) = state.store.load_project(&pid_a) {
+            assert_eq!(entry.doc.state_hash(), initial_hash);
+            assert_eq!(entry.save_status, SaveStatus::Saved);
+            assert!(entry.doc.applied_ops.is_empty());
+        } else {
+            assert_eq!(initial_hash, u64::MAX);
+        }
+    }
+
+    #[tokio::test]
+    async fn presence_rejects_spoofed_client_id_and_preserves_viewer_op_restriction() {
+        let Some((addr, state)) = spawn_test_server().await else {
+            return;
+        };
+        assert!(state.store.create_project("proj-a", "Alpha").is_ok());
+        register_user(
+            &state,
+            "tok-viewer",
+            "viewer",
+            20,
+            vec![("proj-a", Role::Viewer)],
+        );
+        let Some(pid_a) = ProjectId::parse("proj-a") else {
+            return;
+        };
+        let initial_hash = state
+            .store
+            .load_project(&pid_a)
+            .map_or(0, |e| e.doc.state_hash());
+
+        let ws_url = format!("ws://{addr}/ws/v1/projects/proj-a");
+        let Some(req_v) = ws_request(&ws_url, Some("tok-viewer"), Some("http://127.0.0.1:4173"))
+        else {
+            return;
+        };
+        let Ok((mut ws_v, _)) = tokio_tungstenite::connect_async(req_v).await else {
+            return;
+        };
+
+        // Spoofed client_id in presence frame -> rejected.
+        let spoof = r#"{"kind":"presence","client_id":99,"x":1.0,"y":2.0}"#;
+        assert!(ws_v.send(ClientMsg::Text(spoof.to_string())).await.is_ok());
+        let err1 = next_text_within(&mut ws_v, 2000).await.unwrap_or_default();
+        assert!(err1.contains("client_id_spoofed"));
+
+        // Malformed presence frame -> rejected cleanly.
+        let bad_presence = r#"{"kind":"presence","x":"bad","y":2.0}"#;
+        assert!(ws_v
+            .send(ClientMsg::Text(bad_presence.to_string()))
+            .await
+            .is_ok());
+        let err2 = next_text_within(&mut ws_v, 2000).await.unwrap_or_default();
+        assert!(err2.contains("invalid_presence"));
+
+        // Viewer Op mutation is still rejected without mutating state_hash.
+        let mut viewer_doc = Document::new(ClientId(20));
+        if let Ok(op) = viewer_doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 10.0,
+            y: 10.0,
+            width: 50.0,
+            height: 50.0,
+            z_index: 1,
+        }) {
+            if let Ok(op_json) = serde_json::to_string(&op) {
+                assert!(ws_v.send(ClientMsg::Text(op_json)).await.is_ok());
+                let err3 = next_text_within(&mut ws_v, 2000).await.unwrap_or_default();
+                assert!(err3.contains("viewer_read_only"));
+            }
+        }
+
+        let final_hash = state
+            .store
+            .load_project(&pid_a)
+            .map_or(0, |e| e.doc.state_hash());
+        assert_eq!(final_hash, initial_hash);
     }
 }

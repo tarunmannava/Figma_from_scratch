@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 2 — Live Server Sync, Scene Tree, & Undo/Redo",
   "max_critic_retries": 3,
-  "tasks_since_retro": 2,
+  "tasks_since_retro": 3,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -45,7 +45,7 @@
       "id": "T008",
       "feature_id": "F2.1",
       "title": "Ephemeral collaborator cursors & selection presence (separate from op-log)",
-      "status": "todo",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
         "crates/collab-server/src/main.rs",

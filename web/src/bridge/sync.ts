@@ -3,6 +3,7 @@ import { CanvasBridge } from "./engine";
 import type {
   ApiErrorBody,
   CreateSnapshotResponse,
+  NodeId,
   Op,
   ProjectDetailResponse,
   ProjectEnvelope,
@@ -40,6 +41,31 @@ export interface CollabSyncOptions extends SyncSessionConfig {
   webSocketFactory?: WebSocketFactory;
 }
 
+export interface CollaboratorPresence {
+  project_id: string;
+  client_id: number;
+  user_id: string;
+  x: number;
+  y: number;
+  selected_id: NodeId | null;
+}
+
+export interface CursorUpdateInput {
+  x: number;
+  y: number;
+  selectedId?: NodeId | null;
+}
+
+export interface WsPresenceMessage extends CollaboratorPresence {
+  kind: "presence";
+}
+
+export interface WsPresenceLeaveMessage {
+  kind: "presence_leave";
+  project_id: string;
+  client_id: number;
+}
+
 interface PendingOpEntry {
   key: string;
   opJson: string;
@@ -50,6 +76,7 @@ interface ProjectSyncState {
   socket: SyncSocket | null;
   queuedOps: PendingOpEntry[];
   inFlightOps: PendingOpEntry[];
+  remotePresence: Map<number, CollaboratorPresence>;
   lastError: string | null;
   connectPromise: Promise<void> | null;
 }
@@ -102,6 +129,68 @@ export class CollabSyncClient {
 
   public getLastError(projectId: string): string | null {
     return this.projects.get(projectId)?.lastError ?? null;
+  }
+
+  public getRemotePresence(projectId: string): CollaboratorPresence[] {
+    const map = this.projects.get(projectId)?.remotePresence;
+    if (!map || map.size === 0) {
+      return [];
+    }
+    return [...map.values()].sort((a, b) => a.client_id - b.client_id);
+  }
+
+  public sendPresence(projectId: string, cursor: CursorUpdateInput): boolean {
+    assertValidProjectId(projectId);
+    if (!Number.isFinite(cursor.x) || !Number.isFinite(cursor.y)) {
+      return false;
+    }
+    const state = this.projects.get(projectId);
+    if (
+      !state ||
+      !state.socket ||
+      state.connectionState !== "connected" ||
+      state.socket.readyState !== WS_READY_OPEN
+    ) {
+      return false;
+    }
+    const payload = JSON.stringify({
+      kind: "presence",
+      x: cursor.x,
+      y: cursor.y,
+      selected_id: cursor.selectedId ?? null,
+    });
+    if (this.encoder.encode(payload).length > MAX_WS_FRAME_BYTES) {
+      return false;
+    }
+    try {
+      state.socket.send(payload);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public clearPresence(projectId: string): void {
+    const state = this.projects.get(projectId);
+    if (!state) {
+      return;
+    }
+    const hadRemote = state.remotePresence.size > 0;
+    state.remotePresence.clear();
+    if (
+      state.socket &&
+      state.connectionState === "connected" &&
+      state.socket.readyState === WS_READY_OPEN
+    ) {
+      try {
+        state.socket.send(JSON.stringify({ kind: "presence_leave" }));
+      } catch {
+        // Ephemeral presence leave is best-effort.
+      }
+    }
+    if (hadRemote) {
+      this.emitUpdate(projectId);
+    }
   }
 
   public async bootstrap(preferredProjectId?: string): Promise<ProjectSummary[]> {
@@ -230,6 +319,7 @@ export class CollabSyncClient {
         state.connectionState = "error";
         state.lastError = "WebSocket connection failed";
         state.connectPromise = null;
+        state.remotePresence.clear();
         this.requeueInFlightOps(state);
         if (
           state.queuedOps.length > 0 ||
@@ -251,6 +341,7 @@ export class CollabSyncClient {
         state.connectionState = "disconnected";
         state.socket = null;
         state.connectPromise = null;
+        state.remotePresence.clear();
         this.requeueInFlightOps(state);
         if (
           state.queuedOps.length > 0 ||
@@ -284,6 +375,7 @@ export class CollabSyncClient {
     state.connectionState = "disconnected";
     state.socket = null;
     state.connectPromise = null;
+    state.remotePresence.clear();
     this.requeueInFlightOps(state);
     if (
       state.queuedOps.length > 0 ||
@@ -475,6 +567,35 @@ export class CollabSyncClient {
       return;
     }
 
+    if (isWsPresenceMessage(parsed)) {
+      if (parsed.project_id !== projectId) {
+        return;
+      }
+      if (!Number.isFinite(parsed.x) || !Number.isFinite(parsed.y)) {
+        return;
+      }
+      state.remotePresence.set(parsed.client_id, {
+        project_id: parsed.project_id,
+        client_id: parsed.client_id,
+        user_id: parsed.user_id,
+        x: parsed.x,
+        y: parsed.y,
+        selected_id: parsed.selected_id ?? null,
+      });
+      this.emitUpdate(projectId);
+      return;
+    }
+
+    if (isWsPresenceLeaveMessage(parsed)) {
+      if (parsed.project_id !== projectId) {
+        return;
+      }
+      if (state.remotePresence.delete(parsed.client_id)) {
+        this.emitUpdate(projectId);
+      }
+      return;
+    }
+
     if (isOp(parsed)) {
       const statusBefore = this.bridge.projectSaveStatus(projectId);
       const wasClean =
@@ -526,6 +647,7 @@ export class CollabSyncClient {
       socket: null,
       queuedOps: [],
       inFlightOps: [],
+      remotePresence: new Map(),
       lastError: null,
       connectPromise: null,
     };
@@ -602,6 +724,36 @@ function isWsErrorResponse(value: unknown): value is WsErrorResponse {
     isRecord(value.error) &&
     typeof value.error.code === "string" &&
     typeof value.error.message === "string"
+  );
+}
+
+function isNodeId(value: unknown): value is NodeId {
+  return (
+    isRecord(value) &&
+    typeof value.client === "number" &&
+    typeof value.seq === "number"
+  );
+}
+
+function isWsPresenceMessage(value: unknown): value is WsPresenceMessage {
+  return (
+    isRecord(value) &&
+    value.kind === "presence" &&
+    typeof value.project_id === "string" &&
+    typeof value.client_id === "number" &&
+    typeof value.user_id === "string" &&
+    typeof value.x === "number" &&
+    typeof value.y === "number" &&
+    (value.selected_id === null || value.selected_id === undefined || isNodeId(value.selected_id))
+  );
+}
+
+function isWsPresenceLeaveMessage(value: unknown): value is WsPresenceLeaveMessage {
+  return (
+    isRecord(value) &&
+    value.kind === "presence_leave" &&
+    typeof value.project_id === "string" &&
+    typeof value.client_id === "number"
   );
 }
 
