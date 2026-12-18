@@ -12,9 +12,10 @@
 
 ## Phases
 - **Phase 0 (Done)**: Software factory, `canvas-core`, `canvas-wasm`, `collab-server`, `verify-harness`, 4-zone workbench, Bombadil, pre-push hooks.
-- **Phase 1 (Active)**: Multi-project SQLite + auth/rooms + UI (`F1.3`), scene tree & reparenting (`F1.1`), spatial index & drag/resize (`F1.2`).
-- **Phase 2**: Snapshot compaction, offline `IndexedDB`, reconnect catch-up, cursors (`F2.1`), per-user undo/redo (`F2.2`).
-- **Phase 3–4**: Auto-layout, vector paths, inspector (`F3.1`), renderer batching & release fuzzing (`F4.1`).
+- **Phase 1 (Done)**: Multi-project SQLite + auth/rooms + UI (`F1.3`), scene tree & reparenting (`F1.1`), spatial index & drag/resize (`F1.2`), text, fill/stroke, screen frames (`F3.1`).
+- **Phase 2 (Active)**: Screen composition (`F3.1`): children inside the selected frame, drag-reparent, editable `X`/`Y`/`W`/`H`, font size, frame clip, stack layout with padding and gaps.
+- **Phase 3**: Snapshot compaction, reconnect catch-up, server `ClientId` (`F2.1`), cursors, per-user undo/redo (`F2.2`).
+- **Phase 4**: Vector paths, renderer batching & release fuzzing (`F4.1`).
 
 ## Success Gate
 `make check` exits `0` with 0 warnings, 0 unmapped files, and adversarial/replay proofs passing on every change.

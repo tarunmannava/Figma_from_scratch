@@ -435,14 +435,58 @@
       "id": "F3.1",
       "phase": 3,
       "day_range": [23, 27],
-      "title": "Auto-Layout Constraints, Vector Paths & Styling Inspector",
+      "title": "Screen Composition: Frames, Type, Geometry & Stack Layout",
       "owner": "crates/canvas-core",
-      "status": "planned",
-      "paths": [],
-      "test_paths": [],
-      "test_commands": [],
-      "required_symbols": [],
-      "verification_gates": ["unit_tests", "proptest"]
+      "status": "scaffolded",
+      "paths": [
+        "crates/canvas-core/src/scene.rs",
+        "crates/canvas-core/src/ops.rs",
+        "crates/canvas-core/src/lib.rs",
+        "crates/canvas-wasm/src/lib.rs",
+        "web/index.html",
+        "web/src/bridge/protocol.ts",
+        "web/src/renderer/canvas2d.ts",
+        "web/src/ui/app.ts",
+        "web/src/ui/workbench.css"
+      ],
+      "test_paths": [
+        "crates/canvas-core/src/lib.rs",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "test_commands": [
+        "cargo test -p canvas-core",
+        "npm --prefix web run lint",
+        "npm --prefix web run typecheck",
+        "bash scripts/run_bombadil_smoke.sh"
+      ],
+      "ui_selectors": [
+        "#btn-text",
+        "#inspector-fill",
+        "#inspector-stroke",
+        "#btn-frame",
+        "#inspector-x",
+        "#inspector-w",
+        "#inspector-font",
+        "#inspector-stack",
+        "#inspector-padding",
+        "#inspector-gap"
+      ],
+      "required_symbols": [
+        "SetFill",
+        "SetStroke",
+        "SetText",
+        "SetFontSize",
+        "SetLayout",
+        "NodeKind::Text",
+        "btn-text",
+        "inspector-fill",
+        "inspector-font",
+        "inspector-stack",
+        "createTextGesture",
+        "fillStrokeGesture",
+        "composeScreenGesture"
+      ],
+      "verification_gates": ["unit_tests", "bombadil_ui"]
     },
     {
       "id": "F4.1",

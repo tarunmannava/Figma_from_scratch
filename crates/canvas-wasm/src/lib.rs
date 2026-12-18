@@ -293,7 +293,7 @@ impl CanvasEngine {
                 id: summary.id.as_str().to_string(),
                 name: summary.name,
                 save_status: summary.save_status,
-                nodes: entry.doc.scene.visible_nodes(),
+                nodes: entry.doc.scene.stored_visible_nodes(),
             });
         }
         let snapshot = WorkspaceSnapshotDto {
@@ -345,6 +345,7 @@ impl CanvasEngine {
                     })
                     .map_err(|e| format!("restore create node failed: {e}"))?;
             }
+            restore_node_styles(&mut workspace, &project_id, &project.nodes, &mut clock)?;
             for node in &project.nodes {
                 let order = FractionalOrder::parse(node.order.as_str())
                     .unwrap_or_else(FractionalOrder::default_root);
@@ -381,6 +382,79 @@ impl CanvasEngine {
         self.sync_active_id();
         self.export_workspace_str()
     }
+}
+
+fn restore_node_styles(
+    workspace: &mut WorkspaceStore,
+    project_id: &ProjectId,
+    nodes: &[VisibleNode],
+    clock: &mut u64,
+) -> Result<(), String> {
+    for node in nodes {
+        let fill = if node.fill.is_empty() {
+            node.kind.default_fill().to_string()
+        } else {
+            node.fill.clone()
+        };
+        let stroke = if node.stroke.is_empty() {
+            node.kind.default_stroke().to_string()
+        } else {
+            node.stroke.clone()
+        };
+        let text = if node.text.is_empty() {
+            node.kind.default_text().to_string()
+        } else {
+            node.text.clone()
+        };
+        let name = if node.name.is_empty() {
+            node.kind.default_name().to_string()
+        } else {
+            node.name.clone()
+        };
+        for payload in [
+            OpPayload::SetFill { id: node.id, fill },
+            OpPayload::SetStroke {
+                id: node.id,
+                stroke,
+            },
+            OpPayload::SetText { id: node.id, text },
+            OpPayload::SetName { id: node.id, name },
+            OpPayload::SetFontSize {
+                id: node.id,
+                font_size: if node.font_size.is_finite() && node.font_size > 0.0 {
+                    node.font_size
+                } else {
+                    16.0
+                },
+            },
+            OpPayload::SetLayout {
+                id: node.id,
+                mode: node.layout,
+                padding: if node.padding.is_finite() {
+                    node.padding
+                } else {
+                    16.0
+                },
+                gap: if node.gap.is_finite() { node.gap } else { 8.0 },
+            },
+        ] {
+            let op = Op {
+                id: OpId {
+                    clock: LamportClock(*clock),
+                    client: node.id.client,
+                },
+                payload,
+            };
+            *clock = clock.saturating_add(1);
+            workspace
+                .apply_envelope(&ProjectEnvelope {
+                    project_id: project_id.clone(),
+                    op,
+                })
+                .map_err(|e| format!("restore style failed: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 #[wasm_bindgen]

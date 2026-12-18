@@ -1,66 +1,161 @@
 {
   "version": 1,
-  "active_sprint": "Sprint 4 — Client Identity, Reconnect Catch-Up & Snapshot Compaction",
+  "active_sprint": "Sprint 5 — Screen Composition",
   "max_critic_retries": 3,
-  "tasks_since_retro": 0,
+  "tasks_since_retro": 8,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
-      "id": "T014",
-      "feature_id": "F2.1",
-      "title": "Adopt the server-derived ClientId before sending ops",
-      "status": "todo",
+      "id": "T020",
+      "feature_id": "F3.1",
+      "title": "New nodes land inside the selected frame and drag reparents into a frame",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
-        "crates/collab-server/src/main.rs",
-        "crates/canvas-wasm/src/lib.rs",
-        "web/src/bridge/engine.ts",
-        "web/src/bridge/sync.ts",
-        "web/src/main.ts",
-        "web/tests/contract/sync_contract.mjs"
+        "web/src/ui/app.ts",
+        "web/src/bridge/protocol.ts",
+        "web/tests/bombadil/canvas.spec.ts",
+        "crates/canvas-core/src/ops.rs"
       ],
       "acceptance_criteria": [
-        "Connect returns the session ClientId and the local engine uses that id for new ops",
-        "A session whose ClientId is not 1 can create a node and reach Saved",
-        "sync_contract proves two clients with server-assigned ids converge"
+        "With a visible Screen selected, clicking + Rectangle or + Text places the new node inside that frame and indents it in Layers",
+        "Dragging a layer onto an existing frame parents it, and Layers shows the child indented",
+        "Bombadil composeScreenGesture proves the visible insert controls and a child row inside the frame"
       ]
     },
     {
-      "id": "T015",
-      "feature_id": "F2.1",
-      "title": "Reconnect catch-up applies missed remote ops",
-      "status": "todo",
+      "id": "T021",
+      "feature_id": "F3.1",
+      "title": "Inspector X Y W H are editable visible controls",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
-        "crates/collab-server/src/main.rs",
-        "crates/collab-server/src/store.rs",
-        "web/src/bridge/sync.ts",
         "web/src/ui/app.ts",
-        "web/tests/contract/sync_contract.mjs",
+        "web/index.html",
+        "web/src/ui/workbench.css",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
-        "After a disconnect, reconnect loads ops the client missed and state_hash matches the server",
-        "Visible SaveStatus returns to Saved after catch-up when no local edits remain",
-        "Bombadil still sees Connect controls with offsetWidth > 0 and SaveStatus stays valid"
+        "Selecting a node shows visible X, Y, W, and H inputs with offsetWidth > 0",
+        "Changing W or H resizes the node and the size survives reload",
+        "Bombadil composeScreenGesture edits a visible geometry input"
       ]
     },
     {
-      "id": "T016",
-      "feature_id": "F2.1",
-      "title": "Compact project ops into a durable snapshot",
-      "status": "todo",
+      "id": "T022",
+      "feature_id": "F3.1",
+      "title": "Text font size is a stored visible inspector control",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
-        "crates/collab-server/src/main.rs",
-        "crates/collab-server/src/store.rs",
-        "crates/collab-server/migrations/0001_init.sql"
+        "crates/canvas-core/src/scene.rs",
+        "crates/canvas-core/src/ops.rs",
+        "web/src/renderer/canvas2d.ts",
+        "web/src/ui/app.ts"
       ],
       "acceptance_criteria": [
-        "A snapshot stores the current state_hash and later reopen replay matches that hash",
-        "Compaction does not drop ops newer than the snapshot",
-        "cargo test -p collab-server covers close and reopen after compaction"
+        "Selecting Text shows a visible Font size input with offsetWidth > 0",
+        "Two text nodes can render at different font sizes, and the size survives reload",
+        "Bombadil composeScreenGesture sets two different visible font sizes"
+      ]
+    },
+    {
+      "id": "T023",
+      "feature_id": "F3.1",
+      "title": "Frames clip children and Layers lists those children",
+      "status": "done",
+      "retry_count": 0,
+      "files_scope": [
+        "web/src/renderer/canvas2d.ts",
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts",
+        "crates/canvas-core/src/scene.rs"
+      ],
+      "acceptance_criteria": [
+        "A child that extends past its frame is clipped to the frame bounds",
+        "Layers lists frame children indented under the frame with offsetWidth > 0",
+        "Bombadil composeScreenGesture sees indented child rows under the Screen"
+      ]
+    },
+    {
+      "id": "T024",
+      "feature_id": "F3.1",
+      "title": "Frame stack layout uses visible padding and gap controls",
+      "status": "done",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/canvas-core/src/scene.rs",
+        "crates/canvas-core/src/ops.rs",
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "Selecting a frame shows a visible Stack control plus Padding and Gap inputs with offsetWidth > 0",
+        "Enabling Stack places children in a vertical stack inside the frame using padding and gap",
+        "Bombadil composeScreenGesture turns on the visible Stack control and the composed screen keeps children inside the frame"
       ]
     }
-  ]
+  ],
+  "next_sprint": {
+    "name": "Sprint 6 — Client Identity, Reconnect Catch-Up & Snapshot Compaction",
+    "tasks": [
+      {
+        "id": "T017",
+        "feature_id": "F2.1",
+        "title": "Adopt the server-derived ClientId before sending ops",
+        "status": "todo",
+        "retry_count": 0,
+        "files_scope": [
+          "crates/collab-server/src/main.rs",
+          "crates/canvas-wasm/src/lib.rs",
+          "web/src/bridge/engine.ts",
+          "web/src/bridge/sync.ts",
+          "web/src/main.ts",
+          "web/tests/contract/sync_contract.mjs"
+        ],
+        "acceptance_criteria": [
+          "Connect returns the session ClientId and the local engine uses that id for new ops",
+          "A session whose ClientId is not 1 can create a node and reach Saved",
+          "sync_contract proves two clients with server-assigned ids converge"
+        ]
+      },
+      {
+        "id": "T018",
+        "feature_id": "F2.1",
+        "title": "Reconnect catch-up applies missed remote ops",
+        "status": "todo",
+        "retry_count": 0,
+        "files_scope": [
+          "crates/collab-server/src/main.rs",
+          "crates/collab-server/src/store.rs",
+          "web/src/bridge/sync.ts",
+          "web/src/ui/app.ts",
+          "web/tests/contract/sync_contract.mjs",
+          "web/tests/bombadil/canvas.spec.ts"
+        ],
+        "acceptance_criteria": [
+          "After a disconnect, reconnect loads ops the client missed and state_hash matches the server",
+          "Visible SaveStatus returns to Saved after catch-up when no local edits remain",
+          "Bombadil still sees Connect controls with offsetWidth > 0 and SaveStatus stays valid"
+        ]
+      },
+      {
+        "id": "T019",
+        "feature_id": "F2.1",
+        "title": "Compact project ops into a durable snapshot",
+        "status": "todo",
+        "retry_count": 0,
+        "files_scope": [
+          "crates/collab-server/src/main.rs",
+          "crates/collab-server/src/store.rs",
+          "crates/collab-server/migrations/0001_init.sql"
+        ],
+        "acceptance_criteria": [
+          "A snapshot stores the current state_hash and later reopen replay matches that hash",
+          "Compaction does not drop ops newer than the snapshot",
+          "cargo test -p collab-server covers close and reopen after compaction"
+        ]
+      }
+    ]
+  }
 }

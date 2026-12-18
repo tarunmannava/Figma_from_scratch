@@ -77,7 +77,7 @@ const hoverOnCanvas = registerCustomAction("hoverOnCanvas", async (document, win
   );
 });
 
-const INSERT_TOOL_IDS = ["btn-rect", "btn-ellipse", "btn-frame"] as const;
+const INSERT_TOOL_IDS = ["btn-rect", "btn-ellipse", "btn-text", "btn-frame"] as const;
 const COLLAB_FIELD_IDS = [
   "collab-server-url",
   "collab-token",
@@ -118,7 +118,7 @@ const undoRedoGesture = registerCustomAction("undoRedoGesture", async (document,
     throw new Error("Undo/Redo toolbar buttons must be visible");
   }
   rectBtn.click();
-  const beforeDrag = inspector.textContent ?? "";
+  const beforeDrag = inspectorGeom(document);
   const rect = canvas.getBoundingClientRect();
   const startX = rect.left + 140;
   const startY = rect.top + 140;
@@ -134,9 +134,9 @@ const undoRedoGesture = registerCustomAction("undoRedoGesture", async (document,
   window.dispatchEvent(
     new PointerEvent("pointerup", { bubbles: true, clientX: startX + 45, clientY: startY + 30 }),
   );
-  const afterDrag = inspector.textContent ?? "";
+  const afterDrag = inspectorGeom(document);
   undoBtn.click();
-  const afterUndo = inspector.textContent ?? "";
+  const afterUndo = inspectorGeom(document);
   if (afterDrag !== beforeDrag && afterUndo !== beforeDrag) {
     throw new Error(
       `Expected Undo button to revert drag ('${afterDrag}' -> '${beforeDrag}'), got '${afterUndo}'`,
@@ -293,6 +293,11 @@ const createFrameGesture = registerCustomAction("createFrameGesture", async (doc
   if (frameBtn.offsetWidth <= 0) {
     throw new Error("+ Frame toolbar button must be visible");
   }
+  const newBtn = document.getElementById("btn-new-project");
+  if (newBtn instanceof HTMLElement) {
+    newBtn.click();
+  }
+  openInsertMenu(document);
   rectBtn.click();
   openInsertMenu(document);
   frameBtn.click();
@@ -308,6 +313,162 @@ const createFrameGesture = registerCustomAction("createFrameGesture", async (doc
   if (!indented) {
     throw new Error("Layers tree must indent child rows under the new Frame");
   }
+  const widthInput = document.getElementById("inspector-w");
+  const heightInput = document.getElementById("inspector-h");
+  const widthValue = widthInput instanceof HTMLInputElement ? widthInput.value : "";
+  const heightValue = heightInput instanceof HTMLInputElement ? heightInput.value : "";
+  if (widthValue !== "1440" || heightValue !== "900") {
+    throw new Error("Frame screen must show 1440 by 900 in the inspector");
+  }
+  if (!(widthInput instanceof HTMLElement) || widthInput.offsetWidth <= 0) {
+    throw new Error("Inspector width control must be visible");
+  }
+  const names = rows.map((row) => row.textContent ?? "");
+  if (!names.some((name) => name.includes("Screen"))) {
+    throw new Error("Frame screen must appear as Screen in Layers");
+  }
+});
+
+const createTextGesture = registerCustomAction("createTextGesture", async (document) => {
+  const hub = document.getElementById("projects-hub");
+  const openBtn = document.getElementById("btn-open-project");
+  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+  }
+  openInsertMenu(document);
+  const textBtn = document.getElementById("btn-text");
+  if (!(textBtn instanceof HTMLElement) || textBtn.offsetWidth <= 0) {
+    throw new Error("+ Text toolbar button must be visible");
+  }
+  textBtn.click();
+  const layers = document.getElementById("layers-list");
+  const layerText = layers?.textContent ?? "";
+  if (!layerText.includes("Text")) {
+    throw new Error("Layers must show the new Text node");
+  }
+});
+
+function inspectorGeom(document: Document): string {
+  const ids = ["inspector-x", "inspector-y", "inspector-w", "inspector-h"];
+  return ids
+    .map((id) => {
+      const el = document.getElementById(id);
+      return el instanceof HTMLInputElement ? el.value : "";
+    })
+    .join(",");
+}
+
+const composeScreenGesture = registerCustomAction("composeScreenGesture", async (document) => {
+  const hub = document.getElementById("projects-hub");
+  const openBtn = document.getElementById("btn-open-project");
+  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+  }
+  openInsertMenu(document);
+  const frameBtn = document.getElementById("btn-frame");
+  const rectBtn = document.getElementById("btn-rect");
+  const textBtn = document.getElementById("btn-text");
+  if (!(frameBtn instanceof HTMLElement) || frameBtn.offsetWidth <= 0) {
+    throw new Error("+ Frame toolbar button must be visible");
+  }
+  if (!(rectBtn instanceof HTMLElement) || !(textBtn instanceof HTMLElement)) {
+    throw new Error("Insert tools must exist");
+  }
+  const newBtn = document.getElementById("btn-new-project");
+  if (newBtn instanceof HTMLElement) {
+    newBtn.click();
+  }
+  openInsertMenu(document);
+  frameBtn.click();
+  const layers = document.getElementById("layers-list");
+  const screenRow = [...(layers?.querySelectorAll(".layer-item") ?? [])].find((row) =>
+    (row.textContent ?? "").includes("Screen"),
+  );
+  if (screenRow instanceof HTMLElement) {
+    screenRow.click();
+  }
+  openInsertMenu(document);
+  rectBtn.click();
+  if (screenRow instanceof HTMLElement) {
+    screenRow.click();
+  }
+  openInsertMenu(document);
+  textBtn.click();
+  const font = document.getElementById("inspector-font");
+  if (!(font instanceof HTMLInputElement) || font.offsetWidth <= 0) {
+    throw new Error("Font size control must be visible");
+  }
+  font.value = "28";
+  font.dispatchEvent(new Event("change", { bubbles: true }));
+  if (screenRow instanceof HTMLElement) {
+    screenRow.click();
+  }
+  openInsertMenu(document);
+  textBtn.click();
+  const fontAgain = document.getElementById("inspector-font");
+  if (fontAgain instanceof HTMLInputElement) {
+    fontAgain.value = "14";
+    fontAgain.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  if (screenRow instanceof HTMLElement) {
+    screenRow.click();
+  }
+  const stack = document.getElementById("inspector-stack");
+  const padding = document.getElementById("inspector-padding");
+  const gap = document.getElementById("inspector-gap");
+  const width = document.getElementById("inspector-w");
+  const posX = document.getElementById("inspector-x");
+  if (!(posX instanceof HTMLElement) || posX.offsetWidth <= 0) {
+    throw new Error("X control must be visible");
+  }
+  if (!(stack instanceof HTMLElement) || stack.offsetWidth <= 0) {
+    throw new Error("Stack control must be visible");
+  }
+  if (!(padding instanceof HTMLElement) || padding.offsetWidth <= 0) {
+    throw new Error("Padding control must be visible");
+  }
+  if (!(gap instanceof HTMLElement) || gap.offsetWidth <= 0) {
+    throw new Error("Gap control must be visible");
+  }
+  if (!(width instanceof HTMLInputElement) || width.offsetWidth <= 0) {
+    throw new Error("Width control must be visible");
+  }
+  width.value = "1440";
+  width.dispatchEvent(new Event("change", { bubbles: true }));
+  stack.click();
+  const rows = [...(layers?.querySelectorAll(".layer-item") ?? [])];
+  const indented = rows.some((row) => {
+    if (!(row instanceof HTMLElement)) return false;
+    return Number.parseInt(row.dataset.depth ?? "0", 10) > 0 && row.offsetWidth > 0;
+  });
+  if (!indented) {
+    throw new Error("Composed screen must list children indented under the frame");
+  }
+});
+
+const fillStrokeGesture = registerCustomAction("fillStrokeGesture", async (document) => {
+  const hub = document.getElementById("projects-hub");
+  const openBtn = document.getElementById("btn-open-project");
+  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+  }
+  openInsertMenu(document);
+  const rectBtn = document.getElementById("btn-rect");
+  if (rectBtn instanceof HTMLElement) {
+    rectBtn.click();
+  }
+  const fill = document.getElementById("inspector-fill");
+  const stroke = document.getElementById("inspector-stroke");
+  if (!(fill instanceof HTMLInputElement) || fill.offsetWidth <= 0) {
+    throw new Error("Fill inspector control must be visible");
+  }
+  if (!(stroke instanceof HTMLInputElement) || stroke.offsetWidth <= 0) {
+    throw new Error("Stroke inspector control must be visible");
+  }
+  fill.value = "#112233";
+  fill.dispatchEvent(new Event("change", { bubbles: true }));
+  stroke.value = "#abcdef";
+  stroke.dispatchEvent(new Event("change", { bubbles: true }));
 });
 
 export const actions = weighted([
@@ -318,6 +479,9 @@ export const actions = weighted([
   [2, hoverOnCanvas()],
   [2, undoRedoGesture()],
   [2, createFrameGesture()],
+  [2, createTextGesture()],
+  [2, fillStrokeGesture()],
+  [2, composeScreenGesture()],
   [1, collabConnectProbe()],
   [4, reloadPersistence()],
   [4, showRemoteCursor()],

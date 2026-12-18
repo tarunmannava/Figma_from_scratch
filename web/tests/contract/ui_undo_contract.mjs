@@ -29,10 +29,9 @@ function createMockElement(tagName) {
       remove() {},
     },
     get textContent() {
-      if (children.length === 0) {
-        return ownText;
-      }
-      return children.map((c) => c.textContent ?? "").join("");
+      const nested =
+        children.length === 0 ? ownText : children.map((c) => c.textContent ?? "").join("");
+      return el.value ? `${nested}${el.value}` : nested;
     },
     set textContent(val) {
       children.length = 0;

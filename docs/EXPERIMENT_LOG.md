@@ -420,6 +420,77 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 031 — Sprint 4 Design Use Case: Text, Fill/Stroke, Screen Frames
+- **Status**: Verified after inspector sanitization fix
+- **Goal**: Replace the server Sprint 4 with a design sprint so a person can put text, color, and a screen frame on the canvas. Park the old ClientId, reconnect, and snapshot tasks as Sprint 5.
+- **Verification Run**:
+  - `cargo test -p canvas-core`
+  - `cargo clippy --workspace --all-targets -- -D warnings`
+  - `npm --prefix web run lint`
+  - `npm --prefix web run typecheck`
+- **What Verification Caught / Observed**:
+  - Clippy rejected `apply_op`, undo property replay, and workspace restore after the new style registers were added inline.
+  - Bombadil typed oversized inspector names and the engine rejected them as `invalid text`, which surfaced as an uncaught exception.
+- **How We Improved**:
+  - Active sprint is now T014 Text, T015 Fill/Stroke inspector, and T016 Frame as a 1440 by 900 Screen.
+  - Previous Sprint 4 work is recorded as Sprint 5 tasks T017–T019.
+  - `VISION.md` invariants stay unchanged.
+
+---
+
+## Entry 032 — Screen Composition Gap After the Login Demo
+- **Status**: Logged. Plan not implemented.
+- **Goal**: Record that Sprint 4 tools do not produce a composable screen, and lock the next steps before more code.
+- **Verification Run**:
+  - Manual editor check on `http://127.0.0.1:5174/?view=editor`, Project 4.
+- **What Verification Caught / Observed**:
+  - Layers listed `Login`, `Card`, `Title`, `Subtitle`, `Sign in button`, and `Sign in label`.
+  - The canvas read as a blank white screen, a 140×90 card, two same-size text lines, and a blue rectangle. Children were not inside the card.
+- **How We Improved**:
+  - Do not start Sprint 5 server work next.
+  - Next plan edit: phase list in `VISION.md`, then a composition sprint: parent into the selected frame, drag-reparent, editable `X`/`Y`/`W`/`H`, font size, frame children, then stack layout.
+  - Implement only after that plan is written and approved. `VISION.md` invariants stay unchanged.
+
+---
+
+## Entry 033 — Pivot Off Server Sprint 5 Onto Screen Composition
+- **Status**: Logged. `VISION.md` and `factory/BACKLOG.json` not yet rewritten.
+- **Goal**: Record the planning miss and the pivot: what moved, and why.
+- **Verification Run**:
+  - Manual editor check on `http://127.0.0.1:5174/?view=editor`, Project 4, recorded in Entry 032.
+- **What Pivoted**:
+  - Next work leaves Sprint 5 server tasks T017 ClientId, T018 reconnect, and T019 snapshot compaction.
+  - Next work becomes screen composition: parent new nodes into the selected frame, drag a layer into an existing frame, editable inspector `X`/`Y`/`W`/`H`, text font size, frame children, then stack layout with padding and gaps.
+  - Sprint 4 stays done as tool delivery. It is not done as a screen a person can design.
+  - `VISION.md` invariants did not change. The phase list is stale: Phase 1 is still marked Active, and Phase 2 still lists server catch-up before composition.
+- **Why It Pivoted**:
+  - Planning checked that `+ Text`, Fill, Stroke, and a 1440×900 `Screen` exist. It did not check that those pieces can form a screen.
+  - The login demo had six layers and still read as a blank frame, a 140×90 card, same-size text, and a blue rectangle. Children were not inside the card.
+- **How We Improved**:
+  - The miss is now the experiment record, not only a chat note.
+  - Backlog and phase-list edits still have to be written. Invariants stay unchanged.
+
+---
+
+## Entry 034 — Screen Composition: Parent, Geometry, Type, Clip, Stack
+- **Status**: Verified. `make check` passed.
+- **Goal**: Make a screen composable after Sprint 4 only proved that Text, Fill, and Frame controls exist.
+- **Verification Run**:
+  - `make check`
+  - Manual editor check on `http://127.0.0.1:5174/?view=editor`, Project 5.
+- **What Verification Caught / Observed**:
+  - Bombadil `createFrameGesture` hit `Uncaught command rejected: invalid parent node` when a later Frame insert reused a stale host.
+  - `ui_undo_contract.mjs` still looked for `X28Y24W140H90` in inspector text after `X`/`Y`/`W`/`H` became inputs.
+  - New Rectangle and Text nodes landed inside the selected Screen and indented in Layers.
+  - Inspector `W` changed the card from 140 to 280. Title font size 28 and subtitle font size 14 both rendered.
+  - Stack placed Card, then `Welcome back`, then `Sign in to continue` inside the frame with padding 16 and gap 8.
+- **How We Improved**:
+  - Active sprint is screen composition. Server ClientId, reconnect, and snapshot stay in Sprint 6.
+  - `VISION.md` phase list now marks composition as the active phase. Invariants stay unchanged.
+  - Frame insert now parents the newly created node, rejected reparents stay caught, and the undo contract reads inspector input values.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

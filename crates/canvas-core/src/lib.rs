@@ -15,7 +15,7 @@ pub use geometry::{Camera, Rect, Vec2};
 pub use ids::{ClientId, LamportClock, NodeId, OpId, ProjectId};
 pub use ops::{Command, CoreError, Document, Op, OpPayload};
 pub use project::{ProjectEntry, ProjectEnvelope, ProjectSummary, SaveStatus, WorkspaceStore};
-pub use scene::{NodeKind, NodeRecord, SceneGraph, VisibleNode};
+pub use scene::{LayoutMode, NodeKind, NodeRecord, SceneGraph, VisibleNode};
 
 #[cfg(test)]
 mod tests {
@@ -58,6 +58,120 @@ mod tests {
         assert!(resized.is_ok());
         assert_ne!(doc.state_hash(), hash_before_resize);
         assert_eq!(doc.scene.hit_test(Vec2::new(350.0, 310.0)), Some(node_id));
+    }
+
+    #[test]
+    fn text_fill_and_screen_name_are_deterministic() {
+        let mut doc = Document::new(ClientId(1));
+        let Ok(created) = doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Text,
+            x: 8.0,
+            y: 12.0,
+            width: 180.0,
+            height: 36.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let node_id = NodeId {
+            client: ClientId(1),
+            seq: 1,
+        };
+        let visible = doc.scene.visible_nodes();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].kind, NodeKind::Text);
+        assert_eq!(visible[0].text, "Text");
+        assert_eq!(visible[0].fill, "#f3f4f6");
+
+        let Ok(filled) = doc.dispatch(&Command::SetFill {
+            id: node_id,
+            fill: "#112233".to_string(),
+        }) else {
+            return;
+        };
+        let Ok(named) = doc.dispatch(&Command::SetText {
+            id: node_id,
+            text: "Hello".to_string(),
+        }) else {
+            return;
+        };
+        let after = doc.scene.visible_nodes();
+        assert_eq!(after[0].fill, "#112233");
+        assert_eq!(after[0].text, "Hello");
+
+        let mut replica = Document::new(ClientId(2));
+        assert!(replica.apply_op(&created).is_ok());
+        assert!(replica.apply_op(&filled).is_ok());
+        assert!(replica.apply_op(&named).is_ok());
+        assert_eq!(doc.state_hash(), replica.state_hash());
+    }
+
+    #[test]
+    fn font_size_and_stack_layout_are_deterministic() {
+        let mut doc = Document::new(ClientId(1));
+        let Ok(frame_op) = doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Frame,
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 300.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let frame_id = NodeId {
+            client: ClientId(1),
+            seq: 1,
+        };
+        let Ok(text_op) = doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Text,
+            x: 40.0,
+            y: 80.0,
+            width: 180.0,
+            height: 36.0,
+            z_index: 2,
+        }) else {
+            return;
+        };
+        let text_id = NodeId {
+            client: ClientId(1),
+            seq: 2,
+        };
+        let Ok(reparent_op) = doc.dispatch(&Command::ReparentNode {
+            id: text_id,
+            parent: Some(frame_id),
+            order: crate::scene::FractionalOrder::from_z_index(2),
+        }) else {
+            return;
+        };
+        let Ok(font_op) = doc.dispatch(&Command::SetFontSize {
+            id: text_id,
+            font_size: 28.0,
+        }) else {
+            return;
+        };
+        let Ok(layout_op) = doc.dispatch(&Command::SetLayout {
+            id: frame_id,
+            mode: LayoutMode::Stack,
+            padding: 24.0,
+            gap: 12.0,
+        }) else {
+            return;
+        };
+        let visible = doc.scene.visible_nodes();
+        let Some(text) = visible.iter().find(|node| node.id == text_id) else {
+            return;
+        };
+        assert_eq!(text.font_size, 28.0);
+        assert_eq!(text.bounds.x, 24.0);
+        assert_eq!(text.bounds.y, 24.0);
+
+        let mut replica = Document::new(ClientId(2));
+        for op in [&frame_op, &text_op, &reparent_op, &font_op, &layout_op] {
+            assert!(replica.apply_op(op).is_ok());
+        }
+        assert_eq!(doc.state_hash(), replica.state_hash());
+        assert_eq!(doc.scene.visible_nodes(), replica.scene.visible_nodes());
     }
 
     #[test]

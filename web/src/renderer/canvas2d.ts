@@ -36,6 +36,11 @@ export function renderScene(
 
   drawGrid(ctx, width, height, camera);
 
+  const byId = new Map<string, VisibleNode>();
+  for (const node of nodes) {
+    byId.set(`${node.id.client}:${node.id.seq}`, node);
+  }
+
   for (const node of nodes) {
     const { x, y, width: w, height: h } = node.bounds;
     const isSelected =
@@ -43,9 +48,19 @@ export function renderScene(
       selectedId.client === node.id.client &&
       selectedId.seq === node.id.seq;
 
-    ctx.fillStyle =
-      node.kind === "Ellipse" ? "#3b82f6" : node.kind === "Frame" ? "rgba(16, 185, 129, 0.12)" : "#10b981";
-    ctx.strokeStyle = isSelected ? "#f3f4f6" : node.kind === "Frame" ? "#6b7280" : "#2c2c34";
+    const fill = node.fill || (node.kind === "Ellipse" ? "#3b82f6" : node.kind === "Frame" ? "#ffffff" : node.kind === "Text" ? "#f3f4f6" : "#10b981");
+    const stroke = node.stroke || (node.kind === "Frame" ? "#d1d5db" : "#2c2c34");
+    const clip = ancestorClip(node, byId);
+
+    ctx.save();
+    if (clip) {
+      ctx.beginPath();
+      ctx.rect(clip.x, clip.y, clip.width, clip.height);
+      ctx.clip();
+    }
+
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = isSelected ? "#f3f4f6" : stroke;
     ctx.lineWidth = (isSelected ? 2.5 : 1.25) / camera.zoom;
 
     if (node.kind === "Ellipse") {
@@ -53,9 +68,22 @@ export function renderScene(
       ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+    } else if (node.kind === "Text") {
+      const fontSize = node.font_size > 0 ? node.font_size : 16;
+      ctx.font = `500 ${fontSize}px sans-serif`;
+      ctx.fillStyle = fill;
+      ctx.fillText(node.text || "Text", x, y + fontSize);
     } else {
       ctx.fillRect(x, y, w, h);
       ctx.strokeRect(x, y, w, h);
+    }
+
+    if (node.kind === "Frame") {
+      const label = node.name || "Screen";
+      const fontSize = 12 / camera.zoom;
+      ctx.font = `600 ${fontSize}px sans-serif`;
+      ctx.fillStyle = "#d1d5db";
+      ctx.fillText(label, x, y - 6 / camera.zoom);
     }
 
     if (isSelected) {
@@ -79,11 +107,52 @@ export function renderScene(
         handleSize,
       );
     }
+    ctx.restore();
   }
 
   drawRemotePresence(ctx, camera, nodes, remoteCursors);
 
   ctx.restore();
+}
+
+function ancestorClip(
+  node: VisibleNode,
+  byId: Map<string, VisibleNode>,
+): { x: number; y: number; width: number; height: number } | null {
+  let parent = node.parent;
+  let clip: { x: number; y: number; width: number; height: number } | null = null;
+  const seen = new Set<string>();
+  while (parent) {
+    const key = `${parent.client}:${parent.seq}`;
+    if (seen.has(key)) {
+      break;
+    }
+    seen.add(key);
+    const frame = byId.get(key);
+    if (!frame) {
+      break;
+    }
+    const next = {
+      x: frame.bounds.x,
+      y: frame.bounds.y,
+      width: frame.bounds.width,
+      height: frame.bounds.height,
+    };
+    clip = clip ? intersectRect(clip, next) : next;
+    parent = frame.parent;
+  }
+  return clip;
+}
+
+function intersectRect(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): { x: number; y: number; width: number; height: number } {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
 }
 
 function cursorColor(clientId: number): string {

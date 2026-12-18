@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::ids::{ClientId, LamportClock, NodeId, OpId};
-use crate::scene::{FractionalOrder, NodeKind, NodeRecord, SceneGraph};
+use crate::scene::{FractionalOrder, LayoutMode, NodeKind, NodeRecord, SceneGraph};
 
 /// Errors produced when validating commands or operations.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -38,6 +38,18 @@ pub enum CoreError {
     /// Operation envelope targeted a different project than the receiver.
     #[error("project mismatch")]
     ProjectMismatch,
+    /// Color is not a `#RRGGBB` hex value.
+    #[error("invalid color")]
+    InvalidColor,
+    /// Text or name exceeds the allowed length or contains a NUL byte.
+    #[error("invalid text")]
+    InvalidText,
+    /// Font size is non-finite or outside 8..=128.
+    #[error("invalid font size")]
+    InvalidFontSize,
+    /// Padding or gap is non-finite or outside 0..=256.
+    #[error("invalid layout spacing")]
+    InvalidLayout,
 }
 
 /// Local user intent submitted by UI or tool controllers.
@@ -95,6 +107,52 @@ pub enum Command {
         /// Deterministic fractional order key among siblings.
         order: FractionalOrder,
     },
+    /// Replace the fill color of an existing node.
+    SetFill {
+        /// Target node.
+        id: NodeId,
+        /// Fill color as `#RRGGBB`.
+        fill: String,
+    },
+    /// Replace the stroke color of an existing node.
+    SetStroke {
+        /// Target node.
+        id: NodeId,
+        /// Stroke color as `#RRGGBB`.
+        stroke: String,
+    },
+    /// Replace the text content of an existing node.
+    SetText {
+        /// Target node.
+        id: NodeId,
+        /// New text content.
+        text: String,
+    },
+    /// Replace the layer or screen name of an existing node.
+    SetName {
+        /// Target node.
+        id: NodeId,
+        /// New name.
+        name: String,
+    },
+    /// Replace the text size of an existing node.
+    SetFontSize {
+        /// Target node.
+        id: NodeId,
+        /// Font size in world pixels.
+        font_size: f64,
+    },
+    /// Replace frame layout mode, padding, and gap.
+    SetLayout {
+        /// Target frame.
+        id: NodeId,
+        /// Layout mode.
+        mode: LayoutMode,
+        /// Inner padding.
+        padding: f64,
+        /// Gap between stacked children.
+        gap: f64,
+    },
 }
 
 /// Deterministic operation payload replicated across replicas.
@@ -146,6 +204,52 @@ pub enum OpPayload {
         /// Fractional order key among siblings.
         order: FractionalOrder,
     },
+    /// Update fill color.
+    SetFill {
+        /// Target node.
+        id: NodeId,
+        /// Fill color as `#RRGGBB`.
+        fill: String,
+    },
+    /// Update stroke color.
+    SetStroke {
+        /// Target node.
+        id: NodeId,
+        /// Stroke color as `#RRGGBB`.
+        stroke: String,
+    },
+    /// Update text content.
+    SetText {
+        /// Target node.
+        id: NodeId,
+        /// New text content.
+        text: String,
+    },
+    /// Update layer or screen name.
+    SetName {
+        /// Target node.
+        id: NodeId,
+        /// New name.
+        name: String,
+    },
+    /// Update text size.
+    SetFontSize {
+        /// Target node.
+        id: NodeId,
+        /// Font size in world pixels.
+        font_size: f64,
+    },
+    /// Update frame layout.
+    SetLayout {
+        /// Target frame.
+        id: NodeId,
+        /// Layout mode.
+        mode: LayoutMode,
+        /// Inner padding.
+        padding: f64,
+        /// Gap between stacked children.
+        gap: f64,
+    },
 }
 
 /// Signed, totally ordered replicated operation.
@@ -164,6 +268,12 @@ enum RegisterKind {
     Position,
     Size,
     ParentOrder,
+    Fill,
+    Stroke,
+    Text,
+    Name,
+    FontSize,
+    Layout,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -190,6 +300,40 @@ enum RegisterDelta {
         after_order: FractionalOrder,
         last_op: OpId,
     },
+    Fill {
+        before: String,
+        after: String,
+        last_op: OpId,
+    },
+    Stroke {
+        before: String,
+        after: String,
+        last_op: OpId,
+    },
+    Text {
+        before: String,
+        after: String,
+        last_op: OpId,
+    },
+    Name {
+        before: String,
+        after: String,
+        last_op: OpId,
+    },
+    FontSize {
+        before: f64,
+        after: f64,
+        last_op: OpId,
+    },
+    Layout {
+        before_mode: LayoutMode,
+        before_padding: f64,
+        before_gap: f64,
+        after_mode: LayoutMode,
+        after_padding: f64,
+        after_gap: f64,
+        last_op: OpId,
+    },
 }
 
 impl RegisterDelta {
@@ -199,6 +343,12 @@ impl RegisterDelta {
             Self::Position { .. } => RegisterKind::Position,
             Self::Size { .. } => RegisterKind::Size,
             Self::ParentOrder { .. } => RegisterKind::ParentOrder,
+            Self::Fill { .. } => RegisterKind::Fill,
+            Self::Stroke { .. } => RegisterKind::Stroke,
+            Self::Text { .. } => RegisterKind::Text,
+            Self::Name { .. } => RegisterKind::Name,
+            Self::FontSize { .. } => RegisterKind::FontSize,
+            Self::Layout { .. } => RegisterKind::Layout,
         }
     }
 
@@ -216,6 +366,26 @@ impl RegisterDelta {
                 after_order,
                 ..
             } => before_parent == after_parent && before_order == after_order,
+            Self::Fill { before, after, .. }
+            | Self::Stroke { before, after, .. }
+            | Self::Text { before, after, .. }
+            | Self::Name { before, after, .. } => before == after,
+            Self::FontSize { before, after, .. } => {
+                canonical_f64_bits(*before) == canonical_f64_bits(*after)
+            }
+            Self::Layout {
+                before_mode,
+                before_padding,
+                before_gap,
+                after_mode,
+                after_padding,
+                after_gap,
+                ..
+            } => {
+                before_mode == after_mode
+                    && canonical_f64_bits(*before_padding) == canonical_f64_bits(*after_padding)
+                    && canonical_f64_bits(*before_gap) == canonical_f64_bits(*after_gap)
+            }
         }
     }
 
@@ -267,6 +437,79 @@ impl RegisterDelta {
             ) => {
                 *after_parent = next_parent;
                 *after_order = next_order;
+                *last_op = next_op;
+            }
+            (
+                Self::Fill { after, last_op, .. },
+                Self::Fill {
+                    after: next_after,
+                    last_op: next_op,
+                    ..
+                },
+            )
+            | (
+                Self::Stroke { after, last_op, .. },
+                Self::Stroke {
+                    after: next_after,
+                    last_op: next_op,
+                    ..
+                },
+            )
+            | (
+                Self::Text { after, last_op, .. },
+                Self::Text {
+                    after: next_after,
+                    last_op: next_op,
+                    ..
+                },
+            )
+            | (
+                Self::Name { after, last_op, .. },
+                Self::Name {
+                    after: next_after,
+                    last_op: next_op,
+                    ..
+                },
+            ) => {
+                *after = next_after;
+                *last_op = next_op;
+            }
+            (this, next) => this.coalesce_metric(next),
+        }
+    }
+
+    fn coalesce_metric(&mut self, next: Self) {
+        match (self, next) {
+            (
+                Self::FontSize { after, last_op, .. },
+                Self::FontSize {
+                    after: next_after,
+                    last_op: next_op,
+                    ..
+                },
+            ) => {
+                *after = next_after;
+                *last_op = next_op;
+            }
+            (
+                Self::Layout {
+                    after_mode,
+                    after_padding,
+                    after_gap,
+                    last_op,
+                    ..
+                },
+                Self::Layout {
+                    after_mode: next_mode,
+                    after_padding: next_padding,
+                    after_gap: next_gap,
+                    last_op: next_op,
+                    ..
+                },
+            ) => {
+                *after_mode = next_mode;
+                *after_padding = next_padding;
+                *after_gap = next_gap;
                 *last_op = next_op;
             }
             _ => {}
@@ -533,6 +776,62 @@ impl Document {
                     order: order.clone(),
                 })
             }
+            Command::SetFill { .. }
+            | Command::SetStroke { .. }
+            | Command::SetText { .. }
+            | Command::SetName { .. }
+            | Command::SetFontSize { .. }
+            | Command::SetLayout { .. } => Self::build_style_payload(command),
+        }
+    }
+
+    fn build_style_payload(command: &Command) -> Result<OpPayload, CoreError> {
+        match command {
+            Command::SetFill { id, fill } => {
+                let fill = normalize_color(fill)?;
+                Ok(OpPayload::SetFill { id: *id, fill })
+            }
+            Command::SetStroke { id, stroke } => {
+                let stroke = normalize_color(stroke)?;
+                Ok(OpPayload::SetStroke { id: *id, stroke })
+            }
+            Command::SetText { id, text } => {
+                validate_text(text, 2048)?;
+                Ok(OpPayload::SetText {
+                    id: *id,
+                    text: text.clone(),
+                })
+            }
+            Command::SetName { id, name } => {
+                validate_text(name, 128)?;
+                Ok(OpPayload::SetName {
+                    id: *id,
+                    name: name.clone(),
+                })
+            }
+            Command::SetFontSize { id, font_size } => {
+                validate_font_size(*font_size)?;
+                Ok(OpPayload::SetFontSize {
+                    id: *id,
+                    font_size: *font_size,
+                })
+            }
+            Command::SetLayout {
+                id,
+                mode,
+                padding,
+                gap,
+            } => {
+                validate_spacing(*padding)?;
+                validate_spacing(*gap)?;
+                Ok(OpPayload::SetLayout {
+                    id: *id,
+                    mode: *mode,
+                    padding: *padding,
+                    gap: *gap,
+                })
+            }
+            _ => Err(CoreError::InvalidText),
         }
     }
 
@@ -577,6 +876,85 @@ impl Document {
                     before_order,
                     after_parent: *parent,
                     after_order: order.clone(),
+                }
+            }
+            (
+                Command::SetFill { .. }
+                | Command::SetStroke { .. }
+                | Command::SetText { .. }
+                | Command::SetName { .. }
+                | Command::SetFontSize { .. }
+                | Command::SetLayout { .. },
+                _,
+            ) => self.capture_style_before(payload),
+            _ => BeforeDeltaState::None,
+        }
+    }
+
+    fn capture_style_before(&self, payload: &OpPayload) -> BeforeDeltaState {
+        match payload {
+            OpPayload::SetFill { id, fill } => BeforeDeltaState::Fill {
+                id: *id,
+                before: self
+                    .scene
+                    .nodes
+                    .get(id)
+                    .map_or_else(String::new, |r| r.fill.value.clone()),
+                after: fill.clone(),
+            },
+            OpPayload::SetStroke { id, stroke } => BeforeDeltaState::Stroke {
+                id: *id,
+                before: self
+                    .scene
+                    .nodes
+                    .get(id)
+                    .map_or_else(String::new, |r| r.stroke.value.clone()),
+                after: stroke.clone(),
+            },
+            OpPayload::SetText { id, text } => BeforeDeltaState::Text {
+                id: *id,
+                before: self
+                    .scene
+                    .nodes
+                    .get(id)
+                    .map_or_else(String::new, |r| r.text.value.clone()),
+                after: text.clone(),
+            },
+            OpPayload::SetName { id, name } => BeforeDeltaState::Name {
+                id: *id,
+                before: self
+                    .scene
+                    .nodes
+                    .get(id)
+                    .map_or_else(String::new, |r| r.name.value.clone()),
+                after: name.clone(),
+            },
+            OpPayload::SetFontSize { id, font_size } => BeforeDeltaState::FontSize {
+                id: *id,
+                before: self.scene.nodes.get(id).map_or(16.0, |r| r.font_size.value),
+                after: *font_size,
+            },
+            OpPayload::SetLayout {
+                id,
+                mode,
+                padding,
+                gap,
+            } => {
+                let (before_mode, before_padding, before_gap) = self
+                    .scene
+                    .nodes
+                    .get(id)
+                    .map_or((LayoutMode::None, 16.0, 8.0), |r| {
+                        (r.layout.value, r.padding.value, r.gap.value)
+                    });
+                BeforeDeltaState::Layout {
+                    id: *id,
+                    before_mode,
+                    before_padding,
+                    before_gap,
+                    after_mode: *mode,
+                    after_padding: *padding,
+                    after_gap: *gap,
                 }
             }
             _ => BeforeDeltaState::None,
@@ -637,6 +1015,81 @@ impl Document {
                     last_op: op_id,
                 },
             )),
+            BeforeDeltaState::Fill { .. }
+            | BeforeDeltaState::Stroke { .. }
+            | BeforeDeltaState::Text { .. }
+            | BeforeDeltaState::Name { .. }
+            | BeforeDeltaState::FontSize { .. }
+            | BeforeDeltaState::Layout { .. } => Self::style_register_delta(before, op_id),
+        }
+    }
+
+    fn style_register_delta(
+        before: BeforeDeltaState,
+        op_id: OpId,
+    ) -> Option<(NodeId, RegisterDelta)> {
+        match before {
+            BeforeDeltaState::Fill { id, before, after } => Some((
+                id,
+                RegisterDelta::Fill {
+                    before,
+                    after,
+                    last_op: op_id,
+                },
+            )),
+            BeforeDeltaState::Stroke { id, before, after } => Some((
+                id,
+                RegisterDelta::Stroke {
+                    before,
+                    after,
+                    last_op: op_id,
+                },
+            )),
+            BeforeDeltaState::Text { id, before, after } => Some((
+                id,
+                RegisterDelta::Text {
+                    before,
+                    after,
+                    last_op: op_id,
+                },
+            )),
+            BeforeDeltaState::Name { id, before, after } => Some((
+                id,
+                RegisterDelta::Name {
+                    before,
+                    after,
+                    last_op: op_id,
+                },
+            )),
+            BeforeDeltaState::FontSize { id, before, after } => Some((
+                id,
+                RegisterDelta::FontSize {
+                    before,
+                    after,
+                    last_op: op_id,
+                },
+            )),
+            BeforeDeltaState::Layout {
+                id,
+                before_mode,
+                before_padding,
+                before_gap,
+                after_mode,
+                after_padding,
+                after_gap,
+            } => Some((
+                id,
+                RegisterDelta::Layout {
+                    before_mode,
+                    before_padding,
+                    before_gap,
+                    after_mode,
+                    after_padding,
+                    after_gap,
+                    last_op: op_id,
+                },
+            )),
+            _ => None,
         }
     }
 
@@ -737,10 +1190,100 @@ impl Document {
                     self.record_remote_write(*id, RegisterKind::ParentOrder, op.id);
                 }
             }
+            OpPayload::SetFill { .. }
+            | OpPayload::SetStroke { .. }
+            | OpPayload::SetText { .. }
+            | OpPayload::SetName { .. }
+            | OpPayload::SetFontSize { .. }
+            | OpPayload::SetLayout { .. } => {
+                self.apply_style_op(op, is_remote)?;
+            }
         }
 
         self.applied_ops.insert(op.id);
         Ok(true)
+    }
+
+    fn apply_style_op(&mut self, op: &Op, is_remote: bool) -> Result<(), CoreError> {
+        match &op.payload {
+            OpPayload::SetFill { id, fill } => {
+                let fill = normalize_color(fill)?;
+                let record = self
+                    .scene
+                    .nodes
+                    .entry(*id)
+                    .or_insert_with(|| NodeRecord::placeholder(*id));
+                if record.fill.merge(op.id, fill) && is_remote {
+                    self.record_remote_write(*id, RegisterKind::Fill, op.id);
+                }
+            }
+            OpPayload::SetStroke { id, stroke } => {
+                let stroke = normalize_color(stroke)?;
+                let record = self
+                    .scene
+                    .nodes
+                    .entry(*id)
+                    .or_insert_with(|| NodeRecord::placeholder(*id));
+                if record.stroke.merge(op.id, stroke) && is_remote {
+                    self.record_remote_write(*id, RegisterKind::Stroke, op.id);
+                }
+            }
+            OpPayload::SetText { id, text } => {
+                validate_text(text, 2048)?;
+                let record = self
+                    .scene
+                    .nodes
+                    .entry(*id)
+                    .or_insert_with(|| NodeRecord::placeholder(*id));
+                if record.text.merge(op.id, text.clone()) && is_remote {
+                    self.record_remote_write(*id, RegisterKind::Text, op.id);
+                }
+            }
+            OpPayload::SetName { id, name } => {
+                validate_text(name, 128)?;
+                let record = self
+                    .scene
+                    .nodes
+                    .entry(*id)
+                    .or_insert_with(|| NodeRecord::placeholder(*id));
+                if record.name.merge(op.id, name.clone()) && is_remote {
+                    self.record_remote_write(*id, RegisterKind::Name, op.id);
+                }
+            }
+            OpPayload::SetFontSize { id, font_size } => {
+                validate_font_size(*font_size)?;
+                let record = self
+                    .scene
+                    .nodes
+                    .entry(*id)
+                    .or_insert_with(|| NodeRecord::placeholder(*id));
+                if record.font_size.merge(op.id, *font_size) && is_remote {
+                    self.record_remote_write(*id, RegisterKind::FontSize, op.id);
+                }
+            }
+            OpPayload::SetLayout {
+                id,
+                mode,
+                padding,
+                gap,
+            } => {
+                validate_spacing(*padding)?;
+                validate_spacing(*gap)?;
+                let record = self
+                    .scene
+                    .nodes
+                    .entry(*id)
+                    .or_insert_with(|| NodeRecord::placeholder(*id));
+                let mode_changed = record.layout.merge(op.id, *mode);
+                let padding_changed = record.padding.merge(op.id, *padding);
+                let gap_changed = record.gap.merge(op.id, *gap);
+                if is_remote && (mode_changed || padding_changed || gap_changed) {
+                    self.record_remote_write(*id, RegisterKind::Layout, op.id);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -774,6 +1317,32 @@ impl Document {
         let order_changed = record
             .order
             .merge(op_id, FractionalOrder::from_z_index(z_index));
+        if record.fill.stamp.is_none() {
+            record.fill.merge(op_id, kind.default_fill().to_string());
+        }
+        if record.stroke.stamp.is_none() {
+            record
+                .stroke
+                .merge(op_id, kind.default_stroke().to_string());
+        }
+        if record.text.stamp.is_none() {
+            record.text.merge(op_id, kind.default_text().to_string());
+        }
+        if record.name.stamp.is_none() {
+            record.name.merge(op_id, kind.default_name().to_string());
+        }
+        if record.font_size.stamp.is_none() {
+            record.font_size.merge(op_id, kind.default_font_size());
+        }
+        if record.layout.stamp.is_none() {
+            record.layout.merge(op_id, LayoutMode::None);
+        }
+        if record.padding.stamp.is_none() {
+            record.padding.merge(op_id, 16.0);
+        }
+        if record.gap.stamp.is_none() {
+            record.gap.merge(op_id, 8.0);
+        }
 
         if is_remote {
             if record.created_at != prev_created {
@@ -828,6 +1397,34 @@ impl Document {
                 rec.is_visible()
                     && (rec.parent.stamp.is_some_and(|s| s.client == self.client_id)
                         || rec.order.stamp.is_some_and(|s| s.client == self.client_id))
+            }
+            RegisterKind::Fill => {
+                rec.is_visible() && rec.fill.stamp.is_some_and(|s| s.client == self.client_id)
+            }
+            RegisterKind::Stroke => {
+                rec.is_visible() && rec.stroke.stamp.is_some_and(|s| s.client == self.client_id)
+            }
+            RegisterKind::Text => {
+                rec.is_visible() && rec.text.stamp.is_some_and(|s| s.client == self.client_id)
+            }
+            RegisterKind::Name => {
+                rec.is_visible() && rec.name.stamp.is_some_and(|s| s.client == self.client_id)
+            }
+            RegisterKind::FontSize => {
+                rec.is_visible()
+                    && rec
+                        .font_size
+                        .stamp
+                        .is_some_and(|s| s.client == self.client_id)
+            }
+            RegisterKind::Layout => {
+                rec.is_visible()
+                    && (rec.layout.stamp.is_some_and(|s| s.client == self.client_id)
+                        || rec
+                            .padding
+                            .stamp
+                            .is_some_and(|s| s.client == self.client_id)
+                        || rec.gap.stamp.is_some_and(|s| s.client == self.client_id))
             }
         }
     }
@@ -979,7 +1576,160 @@ impl Document {
                         emitted.push(op);
                     }
                 }
+                RegisterDelta::Fill { .. }
+                | RegisterDelta::Stroke { .. }
+                | RegisterDelta::Text { .. }
+                | RegisterDelta::Name { .. }
+                | RegisterDelta::FontSize { .. }
+                | RegisterDelta::Layout { .. } => {
+                    self.apply_style_delta(*id, delta, is_undo, emitted)?;
+                }
             }
+        }
+        Ok(())
+    }
+
+    fn apply_style_delta(
+        &mut self,
+        id: NodeId,
+        delta: &mut RegisterDelta,
+        is_undo: bool,
+        emitted: &mut Vec<Op>,
+    ) -> Result<(), CoreError> {
+        let (reg, target, last_op) = match delta {
+            RegisterDelta::Fill {
+                before,
+                after,
+                last_op,
+            } => (
+                RegisterKind::Fill,
+                if is_undo {
+                    before.clone()
+                } else {
+                    after.clone()
+                },
+                last_op,
+            ),
+            RegisterDelta::Stroke {
+                before,
+                after,
+                last_op,
+            } => (
+                RegisterKind::Stroke,
+                if is_undo {
+                    before.clone()
+                } else {
+                    after.clone()
+                },
+                last_op,
+            ),
+            RegisterDelta::Text {
+                before,
+                after,
+                last_op,
+            } => (
+                RegisterKind::Text,
+                if is_undo {
+                    before.clone()
+                } else {
+                    after.clone()
+                },
+                last_op,
+            ),
+            RegisterDelta::Name {
+                before,
+                after,
+                last_op,
+            } => (
+                RegisterKind::Name,
+                if is_undo {
+                    before.clone()
+                } else {
+                    after.clone()
+                },
+                last_op,
+            ),
+            RegisterDelta::FontSize { .. } | RegisterDelta::Layout { .. } => {
+                return self.apply_metric_delta(id, delta, is_undo, emitted);
+            }
+            _ => return Ok(()),
+        };
+        if !self.can_compensate(id, reg, *last_op) {
+            return Ok(());
+        }
+        let payload = match reg {
+            RegisterKind::Fill => OpPayload::SetFill { id, fill: target },
+            RegisterKind::Stroke => OpPayload::SetStroke { id, stroke: target },
+            RegisterKind::Text => OpPayload::SetText { id, text: target },
+            RegisterKind::Name => OpPayload::SetName { id, name: target },
+            _ => return Ok(()),
+        };
+        let op = Op {
+            id: self.mint_op_id(),
+            payload,
+        };
+        self.apply_op(&op)?;
+        *last_op = op.id;
+        emitted.push(op);
+        Ok(())
+    }
+
+    fn apply_metric_delta(
+        &mut self,
+        id: NodeId,
+        delta: &mut RegisterDelta,
+        is_undo: bool,
+        emitted: &mut Vec<Op>,
+    ) -> Result<(), CoreError> {
+        match delta {
+            RegisterDelta::FontSize {
+                before,
+                after,
+                last_op,
+            } => {
+                if !self.can_compensate(id, RegisterKind::FontSize, *last_op) {
+                    return Ok(());
+                }
+                let font_size = if is_undo { *before } else { *after };
+                let op = Op {
+                    id: self.mint_op_id(),
+                    payload: OpPayload::SetFontSize { id, font_size },
+                };
+                self.apply_op(&op)?;
+                *last_op = op.id;
+                emitted.push(op);
+            }
+            RegisterDelta::Layout {
+                before_mode,
+                before_padding,
+                before_gap,
+                after_mode,
+                after_padding,
+                after_gap,
+                last_op,
+            } => {
+                if !self.can_compensate(id, RegisterKind::Layout, *last_op) {
+                    return Ok(());
+                }
+                let (mode, padding, gap) = if is_undo {
+                    (*before_mode, *before_padding, *before_gap)
+                } else {
+                    (*after_mode, *after_padding, *after_gap)
+                };
+                let op = Op {
+                    id: self.mint_op_id(),
+                    payload: OpPayload::SetLayout {
+                        id,
+                        mode,
+                        padding,
+                        gap,
+                    },
+                };
+                self.apply_op(&op)?;
+                *last_op = op.id;
+                emitted.push(op);
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -1002,6 +1752,7 @@ impl Document {
                 NodeKind::Rectangle => 1,
                 NodeKind::Ellipse => 2,
                 NodeKind::Frame => 3,
+                NodeKind::Text => 4,
             });
             h.write_opt_op_id(rec.position.stamp);
             h.write_f64(rec.position.value[0]);
@@ -1024,6 +1775,22 @@ impl Document {
             let order_bytes = rec.order.value.as_str().as_bytes();
             h.write_u64(order_bytes.len() as u64);
             h.write_bytes(order_bytes);
+            h.write_opt_op_id(rec.fill.stamp);
+            write_hashed_str(&mut h, &rec.fill.value);
+            h.write_opt_op_id(rec.stroke.stamp);
+            write_hashed_str(&mut h, &rec.stroke.value);
+            h.write_opt_op_id(rec.text.stamp);
+            write_hashed_str(&mut h, &rec.text.value);
+            h.write_opt_op_id(rec.name.stamp);
+            write_hashed_str(&mut h, &rec.name.value);
+            h.write_opt_op_id(rec.font_size.stamp);
+            h.write_f64(rec.font_size.value);
+            h.write_opt_op_id(rec.layout.stamp);
+            h.write_u8(rec.layout.value.hash_byte());
+            h.write_opt_op_id(rec.padding.stamp);
+            h.write_f64(rec.padding.value);
+            h.write_opt_op_id(rec.gap.stamp);
+            h.write_f64(rec.gap.value);
         }
         h.finish()
     }
@@ -1060,6 +1827,40 @@ enum BeforeDeltaState {
         after_parent: Option<NodeId>,
         after_order: FractionalOrder,
     },
+    Fill {
+        id: NodeId,
+        before: String,
+        after: String,
+    },
+    Stroke {
+        id: NodeId,
+        before: String,
+        after: String,
+    },
+    Text {
+        id: NodeId,
+        before: String,
+        after: String,
+    },
+    Name {
+        id: NodeId,
+        before: String,
+        after: String,
+    },
+    FontSize {
+        id: NodeId,
+        before: f64,
+        after: f64,
+    },
+    Layout {
+        id: NodeId,
+        before_mode: LayoutMode,
+        before_padding: f64,
+        before_gap: f64,
+        after_mode: LayoutMode,
+        after_padding: f64,
+        after_gap: f64,
+    },
 }
 
 fn canonical_f64_bits(v: f64) -> u64 {
@@ -1085,6 +1886,47 @@ fn validate_size(size: [f64; 2]) -> Result<(), CoreError> {
     } else {
         Ok(())
     }
+}
+
+fn normalize_color(raw: &str) -> Result<String, CoreError> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' {
+        return Err(CoreError::InvalidColor);
+    }
+    if !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
+        return Err(CoreError::InvalidColor);
+    }
+    Ok(raw.to_ascii_lowercase())
+}
+
+fn validate_text(raw: &str, max_len: usize) -> Result<(), CoreError> {
+    if raw.len() > max_len || raw.contains('\0') {
+        Err(CoreError::InvalidText)
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_font_size(font_size: f64) -> Result<(), CoreError> {
+    if font_size.is_finite() && (8.0..=128.0).contains(&font_size) {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidFontSize)
+    }
+}
+
+fn validate_spacing(value: f64) -> Result<(), CoreError> {
+    if value.is_finite() && (0.0..=256.0).contains(&value) {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidLayout)
+    }
+}
+
+fn write_hashed_str(h: &mut Fnv1a64, value: &str) {
+    let bytes = value.as_bytes();
+    h.write_u64(bytes.len() as u64);
+    h.write_bytes(bytes);
 }
 
 struct Fnv1a64(u64);

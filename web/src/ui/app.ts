@@ -5,7 +5,7 @@ import {
   saveShellState,
   saveWorkspaceSnapshot,
 } from "../bridge/persist";
-import type { Camera, NodeId, ProjectSummary, SaveStatus, VisibleNode } from "../bridge/protocol";
+import type { Camera, Command, NodeId, ProjectSummary, SaveStatus, VisibleNode } from "../bridge/protocol";
 import { CollabSyncClient } from "../bridge/sync";
 import { renderScene, type CollaboratorCursor } from "../renderer/canvas2d";
 
@@ -83,6 +83,7 @@ export function mountCanvasApp(
   const hubOpenButton = lookup("btn-open-project");
   const backHubButton = lookup("btn-back-hub");
   const frameButton = lookup("btn-frame");
+  const textButton = lookup("btn-text");
   const editorNewProjectButton = lookup("btn-new-project");
   const collabUrlInput = lookup("collab-server-url");
   const collabTokenInput = lookup("collab-token");
@@ -168,11 +169,33 @@ export function mountCanvasApp(
     dom.zoomEl.textContent = `${Math.round(camera.zoom * 100)}%`;
     dom.statusEl.textContent = `nodes: ${snap.nodes.length} | hash: ${snap.stateHash}`;
 
-    renderLayers(dom.layersEl, snap.nodes, selectedId, (nodeId) => {
-      selectedIds.set(pid, nodeId);
-      redraw();
+    renderLayers(
+      dom.layersEl,
+      snap.nodes,
+      selectedId,
+      (nodeId) => {
+        selectedIds.set(pid, nodeId);
+        redraw();
+      },
+      (childId, parentId) => {
+        const child = snap.nodes.find((n) => n.id.client === childId.client && n.id.seq === childId.seq);
+        const order = child && child.order.length > 0 ? child.order : "V";
+        try {
+          bridge.dispatch({ ReparentNode: { id: childId, parent: parentId, order } });
+        } catch {
+          /* rejected reparent stays unselected */
+        }
+        redraw();
+      },
+    );
+    renderInspector(dom.inspectorEl, snap.nodes, selectedId, (command) => {
+      try {
+        bridge.dispatch(command);
+        redraw();
+      } catch {
+        redraw();
+      }
     });
-    renderInspector(dom.inspectorEl, snap.nodes, selectedId);
     renderHubAndTabs(snap.projects, pid);
     dom.undoButton.disabled = bridge.undoDepth() === 0;
     dom.redoButton.disabled = bridge.redoDepth() === 0;
@@ -440,45 +463,69 @@ export function mountCanvasApp(
     });
   }
 
-  dom.rectButton.addEventListener("click", () => {
+  const insertNode = (
+    kind: "Rectangle" | "Ellipse" | "Text",
+    width: number,
+    height: number,
+    fallbackX: number,
+    fallbackY: number,
+  ): void => {
     closeMenus();
     const snapBefore = bridge.snapshot();
     const pid = snapBefore.activeProject.id;
+    const selectedId = selectedIds.get(pid) ?? null;
+    const host = hostFrame(snapBefore.nodes, selectedId);
     const z = nextZ(pid);
+    const placed = host
+      ? placeInside(host, snapBefore.nodes, height)
+      : { x: fallbackX, y: fallbackY };
+    bridge.beginTransaction();
     const { snapshot } = bridge.dispatch({
       CreateNode: {
-        kind: "Rectangle",
-        x: z * 28,
-        y: z * 24,
-        width: 140,
-        height: 90,
+        kind,
+        x: placed.x,
+        y: placed.y,
+        width,
+        height,
         z_index: z,
       },
     });
-    const newest = snapshot.nodes[snapshot.nodes.length - 1];
+    const beforeKeys = new Set(snapBefore.nodes.map((n) => `${n.id.client}:${n.id.seq}`));
+    const newest = snapshot.nodes.find((n) => !beforeKeys.has(`${n.id.client}:${n.id.seq}`));
+    if (newest && host) {
+      const order = newest.order.length > 0 ? newest.order : "V";
+      try {
+        bridge.dispatch({
+          ReparentNode: { id: newest.id, parent: host.id, order },
+        });
+      } catch {
+        /* keep the node on the canvas if the host is no longer a frame */
+      }
+      if (kind === "Text") {
+        bridge.dispatch({ SetFill: { id: newest.id, fill: "#111827" } });
+      }
+    }
+    bridge.commitTransaction();
     selectedIds.set(pid, newest ? newest.id : null);
     redraw();
+  };
+
+  dom.rectButton.addEventListener("click", () => {
+    const z = (zCounters.get(bridge.snapshot().activeProject.id) ?? 1);
+    insertNode("Rectangle", 140, 90, z * 28, z * 24);
   });
 
   dom.ellipseButton.addEventListener("click", () => {
-    closeMenus();
-    const snapBefore = bridge.snapshot();
-    const pid = snapBefore.activeProject.id;
-    const z = nextZ(pid);
-    const { snapshot } = bridge.dispatch({
-      CreateNode: {
-        kind: "Ellipse",
-        x: z * 32,
-        y: z * 18,
-        width: 110,
-        height: 110,
-        z_index: z,
-      },
-    });
-    const newest = snapshot.nodes[snapshot.nodes.length - 1];
-    selectedIds.set(pid, newest ? newest.id : null);
-    redraw();
+    const z = (zCounters.get(bridge.snapshot().activeProject.id) ?? 1);
+    insertNode("Ellipse", 110, 110, z * 32, z * 18);
   });
+
+  if (textButton instanceof HTMLButtonElement) {
+    textButton.addEventListener("click", () => {
+      const z = (zCounters.get(bridge.snapshot().activeProject.id) ?? 1);
+      insertNode("Text", 180, 36, z * 28, z * 22);
+    });
+  }
 
   if (frameButton instanceof HTMLButtonElement) {
     frameButton.addEventListener("click", () => {
@@ -491,28 +538,46 @@ export function mountCanvasApp(
             (n) => n.id.client === selectedId.client && n.id.seq === selectedId.seq,
           )
         : undefined;
+      const host = selectedNode?.kind === "Frame" ? selectedNode : hostFrame(snapBefore.nodes, selectedId);
       const z = nextZ(pid);
+      const placed = host
+        ? placeInside(host, snapBefore.nodes, 220)
+        : { x: z * 20, y: z * 16 };
       bridge.beginTransaction();
       const { snapshot } = bridge.dispatch({
         CreateNode: {
           kind: "Frame",
-          x: z * 20,
-          y: z * 16,
-          width: 220,
-          height: 160,
+          x: placed.x,
+          y: placed.y,
+          width: host ? 320 : 1440,
+          height: host ? 220 : 900,
           z_index: z,
         },
       });
-      const frame = [...snapshot.nodes].reverse().find((n) => n.kind === "Frame");
-      if (frame && selectedNode && (selectedNode.id.client !== frame.id.client || selectedNode.id.seq !== frame.id.seq)) {
+      const beforeKeys = new Set(snapBefore.nodes.map((n) => `${n.id.client}:${n.id.seq}`));
+      const frame = snapshot.nodes.find(
+        (n) => n.kind === "Frame" && !beforeKeys.has(`${n.id.client}:${n.id.seq}`),
+      );
+      if (frame && host) {
+        const order = frame.order.length > 0 ? frame.order : "V";
+        try {
+          bridge.dispatch({ ReparentNode: { id: frame.id, parent: host.id, order } });
+        } catch {
+          /* nested frame stays at the root if the host rejects it */
+        }
+      } else if (frame && selectedNode && (selectedNode.id.client !== frame.id.client || selectedNode.id.seq !== frame.id.seq)) {
         const order = typeof selectedNode.order === "string" && selectedNode.order.length > 0 ? selectedNode.order : "V";
-        bridge.dispatch({
-          ReparentNode: {
-            id: selectedNode.id,
-            parent: frame.id,
-            order,
-          },
-        });
+        try {
+          bridge.dispatch({
+            ReparentNode: {
+              id: selectedNode.id,
+              parent: frame.id,
+              order,
+            },
+          });
+        } catch {
+          /* selection stays where it was if wrap fails */
+        }
       }
       bridge.commitTransaction();
       selectedIds.set(pid, frame ? frame.id : null);
@@ -520,7 +585,52 @@ export function mountCanvasApp(
     });
   }
 
+  const reparentDropped = (nodeId: NodeId): void => {
+    const snap = bridge.snapshot();
+    const node = snap.nodes.find((n) => n.id.client === nodeId.client && n.id.seq === nodeId.seq);
+    if (!node) {
+      return;
+    }
+    const cx = node.bounds.x + node.bounds.width / 2;
+    const cy = node.bounds.y + node.bounds.height / 2;
+    let target: VisibleNode | undefined;
+    for (const candidate of snap.nodes) {
+      if (candidate.kind !== "Frame") {
+        continue;
+      }
+      if (candidate.id.client === node.id.client && candidate.id.seq === node.id.seq) {
+        continue;
+      }
+      if (isDescendant(snap.nodes, node.id, candidate.id)) {
+        continue;
+      }
+      const b = candidate.bounds;
+      if (cx >= b.x && cy >= b.y && cx <= b.x + b.width && cy <= b.y + b.height) {
+        target = candidate;
+      }
+    }
+    const nextParent = target ? target.id : null;
+    const sameParent =
+      (node.parent === null && nextParent === null) ||
+      (node.parent !== null &&
+        nextParent !== null &&
+        node.parent.client === nextParent.client &&
+        node.parent.seq === nextParent.seq);
+    if (sameParent) {
+      return;
+    }
+    const order = node.order.length > 0 ? node.order : "V";
+    try {
+      bridge.dispatch({ ReparentNode: { id: node.id, parent: nextParent, order } });
+    } catch {
+      /* drop stays at the previous parent if reparent is rejected */
+    }
+  };
+
   const finishDrag = (): void => {
+    if (drag.mode === "moving") {
+      reparentDropped(drag.nodeId);
+    }
     if (drag.mode === "moving" || drag.mode === "resizing") {
       bridge.commitTransaction();
     }
@@ -845,6 +955,9 @@ function layerDepth(node: VisibleNode, byId: Map<string, VisibleNode>): number {
 }
 
 function layerLabel(node: VisibleNode, nodes: readonly VisibleNode[]): string {
+  if (node.name.trim().length > 0) {
+    return node.name;
+  }
   const sameKind = nodes.filter((other) => other.kind === node.kind).length;
   if (sameKind <= 1) {
     return node.kind;
@@ -857,6 +970,7 @@ function renderLayers(
   nodes: readonly VisibleNode[],
   selectedId: NodeId | null,
   onSelect: (id: NodeId) => void,
+  onReparent: (childId: NodeId, parentId: NodeId) => void,
 ): void {
   listEl.replaceChildren();
   const byId = new Map<string, VisibleNode>();
@@ -868,9 +982,12 @@ function renderLayers(
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "layer-item";
+    btn.draggable = true;
     const depth = layerDepth(node, byId);
     if (btn.dataset) {
       btn.dataset.depth = String(depth);
+      btn.dataset.client = String(node.id.client);
+      btn.dataset.seq = String(node.id.seq);
     }
     if (btn.style) {
       btn.style.paddingLeft = `${8 + depth * 12}px`;
@@ -894,20 +1011,62 @@ function renderLayers(
 
     btn.append(mark, nameSpan);
     btn.addEventListener("click", () => onSelect(node.id));
+    btn.addEventListener("dragstart", (event) => {
+      event.dataTransfer?.setData("text/plain", nodeKey(node.id));
+    });
+    if (node.kind === "Frame") {
+      btn.addEventListener("dragover", (event) => {
+        event.preventDefault();
+      });
+      btn.addEventListener("drop", (event) => {
+        event.preventDefault();
+        const raw = event.dataTransfer?.getData("text/plain") ?? "";
+        const [clientRaw, seqRaw] = raw.split(":");
+        const client = Number(clientRaw);
+        const seq = Number(seqRaw);
+        if (!Number.isFinite(client) || !Number.isFinite(seq)) {
+          return;
+        }
+        if (client === node.id.client && seq === node.id.seq) {
+          return;
+        }
+        onReparent({ client, seq }, node.id);
+      });
+    }
     li.append(btn);
     listEl.append(li);
   }
+}
+
+function sanitizeInspectorText(raw: string, maxLen: number): string {
+  return raw.replaceAll("\0", "").slice(0, maxLen);
 }
 
 function renderInspector(
   container: HTMLElement,
   nodes: readonly VisibleNode[],
   selectedId: NodeId | null,
+  onEdit: (command: Command) => void,
 ): void {
-  container.replaceChildren();
   const target = selectedId
     ? nodes.find((n) => n.id.client === selectedId.client && n.id.seq === selectedId.seq)
     : undefined;
+  const selectedKey = target ? `${target.id.client}:${target.id.seq}` : "";
+  const active = document.activeElement;
+  if (
+    selectedKey.length > 0 &&
+    container.dataset &&
+    container.dataset.node === selectedKey &&
+    active instanceof HTMLElement &&
+    container.contains(active)
+  ) {
+    return;
+  }
+
+  container.replaceChildren();
+  if (container.dataset) {
+    container.dataset.node = selectedKey;
+  }
 
   if (!target) {
     const empty = document.createElement("span");
@@ -919,22 +1078,40 @@ function renderInspector(
 
   const grid = document.createElement("div");
   grid.className = "inspector-grid";
-  const fields: [string, string][] = [
-    ["X", `${Math.round(target.bounds.x)}`],
-    ["Y", `${Math.round(target.bounds.y)}`],
-    ["W", `${Math.round(target.bounds.width)}`],
-    ["H", `${Math.round(target.bounds.height)}`],
+  const geom: { label: string; id: string; value: number; axis: "x" | "y" | "w" | "h" }[] = [
+    { label: "X", id: "inspector-x", value: Math.round(target.bounds.x), axis: "x" },
+    { label: "Y", id: "inspector-y", value: Math.round(target.bounds.y), axis: "y" },
+    { label: "W", id: "inspector-w", value: Math.round(target.bounds.width), axis: "w" },
+    { label: "H", id: "inspector-h", value: Math.round(target.bounds.height), axis: "h" },
   ];
 
-  for (const [label, val] of fields) {
+  for (const field of geom) {
     const cell = document.createElement("div");
     cell.className = "inspector-field";
     const l = document.createElement("span");
     l.className = "inspector-label";
-    l.textContent = label;
-    const v = document.createElement("span");
-    v.textContent = val;
-    cell.append(l, v);
+    l.textContent = field.label;
+    const input = document.createElement("input");
+    input.id = field.id;
+    input.className = "inspector-input";
+    input.type = "number";
+    input.value = String(field.value);
+    input.addEventListener("change", () => {
+      const next = Number(input.value);
+      if (!Number.isFinite(next)) {
+        return;
+      }
+      if (field.axis === "x" || field.axis === "y") {
+        const x = field.axis === "x" ? next : target.bounds.x;
+        const y = field.axis === "y" ? next : target.bounds.y;
+        onEdit({ MoveNode: { id: target.id, x, y } });
+      } else {
+        const width = field.axis === "w" ? Math.max(8, next) : target.bounds.width;
+        const height = field.axis === "h" ? Math.max(8, next) : target.bounds.height;
+        onEdit({ ResizeNode: { id: target.id, width, height } });
+      }
+    });
+    cell.append(l, input);
     grid.append(cell);
   }
 
@@ -942,5 +1119,181 @@ function renderInspector(
   kindBadge.className = "mono-pill";
   kindBadge.textContent = `${target.kind} (${target.id.client}:${target.id.seq})`;
 
-  container.append(kindBadge, grid);
+  const nameLabel = document.createElement("span");
+  nameLabel.className = "inspector-label";
+  nameLabel.textContent = "Name";
+  const nameInput = document.createElement("input");
+  nameInput.id = "inspector-name";
+  nameInput.className = "inspector-input";
+  nameInput.type = "text";
+  nameInput.value = target.name;
+  nameInput.addEventListener("change", () => {
+    onEdit({ SetName: { id: target.id, name: sanitizeInspectorText(nameInput.value, 128) } });
+  });
+
+  const fillLabel = document.createElement("span");
+  fillLabel.className = "inspector-label";
+  fillLabel.textContent = "Fill";
+  const fillInput = document.createElement("input");
+  fillInput.id = "inspector-fill";
+  fillInput.className = "inspector-color";
+  fillInput.type = "color";
+  fillInput.value = /^#[0-9a-fA-F]{6}$/.test(target.fill) ? target.fill : "#10b981";
+  fillInput.addEventListener("change", () => {
+    onEdit({ SetFill: { id: target.id, fill: fillInput.value } });
+  });
+
+  const strokeLabel = document.createElement("span");
+  strokeLabel.className = "inspector-label";
+  strokeLabel.textContent = "Stroke";
+  const strokeInput = document.createElement("input");
+  strokeInput.id = "inspector-stroke";
+  strokeInput.className = "inspector-color";
+  strokeInput.type = "color";
+  strokeInput.value = /^#[0-9a-fA-F]{6}$/.test(target.stroke) ? target.stroke : "#2c2c34";
+  strokeInput.addEventListener("change", () => {
+    onEdit({ SetStroke: { id: target.id, stroke: strokeInput.value } });
+  });
+
+  container.append(kindBadge, grid, nameLabel, nameInput, fillLabel, fillInput, strokeLabel, strokeInput);
+
+  if (target.kind === "Text") {
+    const textLabel = document.createElement("span");
+    textLabel.className = "inspector-label";
+    textLabel.textContent = "Text";
+    const textInput = document.createElement("input");
+    textInput.id = "inspector-text";
+    textInput.className = "inspector-input";
+    textInput.type = "text";
+    textInput.value = target.text;
+    textInput.addEventListener("change", () => {
+      onEdit({ SetText: { id: target.id, text: sanitizeInspectorText(textInput.value, 2048) } });
+    });
+    const fontLabel = document.createElement("span");
+    fontLabel.className = "inspector-label";
+    fontLabel.textContent = "Font size";
+    const fontInput = document.createElement("input");
+    fontInput.id = "inspector-font";
+    fontInput.className = "inspector-input";
+    fontInput.type = "number";
+    fontInput.value = String(Math.round(target.font_size || 16));
+    fontInput.addEventListener("change", () => {
+      const next = Number(fontInput.value);
+      if (!Number.isFinite(next)) {
+        return;
+      }
+      onEdit({ SetFontSize: { id: target.id, font_size: Math.min(128, Math.max(8, next)) } });
+    });
+    container.append(textLabel, textInput, fontLabel, fontInput);
+  }
+
+  if (target.kind === "Frame") {
+    const stackBtn = document.createElement("button");
+    stackBtn.id = "inspector-stack";
+    stackBtn.className = "tool-btn";
+    stackBtn.type = "button";
+    stackBtn.textContent = target.layout === "Stack" ? "Stack on" : "Stack";
+    stackBtn.addEventListener("click", () => {
+      onEdit({
+        SetLayout: {
+          id: target.id,
+          mode: target.layout === "Stack" ? "None" : "Stack",
+          padding: target.padding || 16,
+          gap: target.gap || 8,
+        },
+      });
+    });
+    const padLabel = document.createElement("span");
+    padLabel.className = "inspector-label";
+    padLabel.textContent = "Padding";
+    const padInput = document.createElement("input");
+    padInput.id = "inspector-padding";
+    padInput.className = "inspector-input";
+    padInput.type = "number";
+    padInput.value = String(Math.round(target.padding || 16));
+    const gapLabel = document.createElement("span");
+    gapLabel.className = "inspector-label";
+    gapLabel.textContent = "Gap";
+    const gapInput = document.createElement("input");
+    gapInput.id = "inspector-gap";
+    gapInput.className = "inspector-input";
+    gapInput.type = "number";
+    gapInput.value = String(Math.round(target.gap || 8));
+    const commitLayout = (): void => {
+      const padding = Number(padInput.value);
+      const gap = Number(gapInput.value);
+      if (!Number.isFinite(padding) || !Number.isFinite(gap)) {
+        return;
+      }
+      onEdit({
+        SetLayout: {
+          id: target.id,
+          mode: target.layout === "Stack" ? "Stack" : "None",
+          padding: Math.min(256, Math.max(0, padding)),
+          gap: Math.min(256, Math.max(0, gap)),
+        },
+      });
+    };
+    padInput.addEventListener("change", commitLayout);
+    gapInput.addEventListener("change", commitLayout);
+    container.append(stackBtn, padLabel, padInput, gapLabel, gapInput);
+  }
+}
+
+function hostFrame(nodes: readonly VisibleNode[], selectedId: NodeId | null): VisibleNode | undefined {
+  if (!selectedId) {
+    return undefined;
+  }
+  const selected = nodes.find((n) => n.id.client === selectedId.client && n.id.seq === selectedId.seq);
+  if (!selected) {
+    return undefined;
+  }
+  if (selected.kind === "Frame") {
+    return selected;
+  }
+  if (!selected.parent) {
+    return undefined;
+  }
+  return nodes.find(
+    (n) =>
+      n.kind === "Frame" &&
+      n.id.client === selected.parent?.client &&
+      n.id.seq === selected.parent?.seq,
+  );
+}
+
+function placeInside(
+  host: VisibleNode,
+  nodes: readonly VisibleNode[],
+  height: number,
+): { x: number; y: number } {
+  const children = nodes.filter(
+    (n) => n.parent !== null && n.parent.client === host.id.client && n.parent.seq === host.id.seq,
+  ).length;
+  const pad = host.padding > 0 ? host.padding : 24;
+  return {
+    x: host.bounds.x + pad,
+    y: host.bounds.y + pad + children * (height + 8),
+  };
+}
+
+function isDescendant(nodes: readonly VisibleNode[], ancestor: NodeId, nodeId: NodeId): boolean {
+  const byId = new Map<string, VisibleNode>();
+  for (const node of nodes) {
+    byId.set(nodeKey(node.id), node);
+  }
+  let current = byId.get(nodeKey(nodeId));
+  const seen = new Set<string>();
+  while (current?.parent) {
+    const key = nodeKey(current.parent);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    if (current.parent.client === ancestor.client && current.parent.seq === ancestor.seq) {
+      return true;
+    }
+    current = byId.get(key);
+  }
+  return false;
 }

@@ -178,7 +178,7 @@ impl<T> Lww<T> {
     }
 }
 
-/// Supported Phase 0 primitive node kinds.
+/// Supported scene node kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum NodeKind {
     /// Rectangular shape.
@@ -187,6 +187,90 @@ pub enum NodeKind {
     Ellipse,
     /// Top-level or nested frame container.
     Frame,
+    /// Text run used on product screens.
+    Text,
+}
+
+impl NodeKind {
+    /// Default fill color for a newly created node.
+    #[must_use]
+    pub const fn default_fill(self) -> &'static str {
+        match self {
+            Self::Rectangle => "#10b981",
+            Self::Ellipse => "#3b82f6",
+            Self::Frame => "#ffffff",
+            Self::Text => "#f3f4f6",
+        }
+    }
+
+    /// Default stroke color for a newly created node.
+    #[must_use]
+    pub const fn default_stroke(self) -> &'static str {
+        match self {
+            Self::Frame => "#d1d5db",
+            Self::Text => "#f3f4f6",
+            Self::Rectangle | Self::Ellipse => "#2c2c34",
+        }
+    }
+
+    /// Default text content for a newly created node.
+    #[must_use]
+    pub const fn default_text(self) -> &'static str {
+        match self {
+            Self::Text => "Text",
+            Self::Rectangle | Self::Ellipse | Self::Frame => "",
+        }
+    }
+
+    /// Default layer name for a newly created node.
+    #[must_use]
+    pub const fn default_name(self) -> &'static str {
+        match self {
+            Self::Frame => "Screen",
+            Self::Text => "Text",
+            Self::Rectangle => "Rectangle",
+            Self::Ellipse => "Ellipse",
+        }
+    }
+
+    /// Default text size in world pixels.
+    #[must_use]
+    pub const fn default_font_size(self) -> f64 {
+        16.0
+    }
+}
+
+/// Frame child arrangement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+pub enum LayoutMode {
+    /// Children keep their own positions.
+    #[default]
+    None,
+    /// Children stack vertically with padding and gap.
+    Stack,
+}
+
+impl LayoutMode {
+    /// Stable hash byte.
+    #[must_use]
+    pub const fn hash_byte(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Stack => 1,
+        }
+    }
+}
+
+fn default_font_size() -> f64 {
+    16.0
+}
+
+fn default_padding() -> f64 {
+    16.0
+}
+
+fn default_gap() -> f64 {
+    8.0
 }
 
 /// Canonical CRDT node record stored in the document.
@@ -212,6 +296,42 @@ pub struct NodeRecord {
     /// Deterministic fractional z-order among siblings.
     #[serde(default)]
     pub order: Lww<FractionalOrder>,
+    /// Fill color as `#RRGGBB`.
+    #[serde(default)]
+    pub fill: Lww<String>,
+    /// Stroke color as `#RRGGBB`.
+    #[serde(default)]
+    pub stroke: Lww<String>,
+    /// Text content for [`NodeKind::Text`] nodes.
+    #[serde(default)]
+    pub text: Lww<String>,
+    /// Human-readable layer or screen name.
+    #[serde(default)]
+    pub name: Lww<String>,
+    /// Text size in world pixels.
+    #[serde(default = "lww_font_size")]
+    pub font_size: Lww<f64>,
+    /// Frame layout mode.
+    #[serde(default)]
+    pub layout: Lww<LayoutMode>,
+    /// Frame inner padding.
+    #[serde(default = "lww_padding")]
+    pub padding: Lww<f64>,
+    /// Gap between stacked children.
+    #[serde(default = "lww_gap")]
+    pub gap: Lww<f64>,
+}
+
+fn lww_font_size() -> Lww<f64> {
+    Lww::new(default_font_size())
+}
+
+fn lww_padding() -> Lww<f64> {
+    Lww::new(default_padding())
+}
+
+fn lww_gap() -> Lww<f64> {
+    Lww::new(default_gap())
 }
 
 impl NodeRecord {
@@ -228,6 +348,14 @@ impl NodeRecord {
             z_index: Lww::new(0),
             parent: Lww::new(None),
             order: Lww::new(FractionalOrder::from_z_index(0)),
+            fill: Lww::new(NodeKind::Rectangle.default_fill().to_string()),
+            stroke: Lww::new(NodeKind::Rectangle.default_stroke().to_string()),
+            text: Lww::new(String::new()),
+            name: Lww::new(NodeKind::Rectangle.default_name().to_string()),
+            font_size: Lww::new(default_font_size()),
+            layout: Lww::new(LayoutMode::None),
+            padding: Lww::new(default_padding()),
+            gap: Lww::new(default_gap()),
         }
     }
 
@@ -268,6 +396,30 @@ pub struct VisibleNode {
     pub parent: Option<NodeId>,
     /// Deterministic fractional order key among siblings.
     pub order: FractionalOrder,
+    /// Fill color as `#RRGGBB`.
+    #[serde(default)]
+    pub fill: String,
+    /// Stroke color as `#RRGGBB`.
+    #[serde(default)]
+    pub stroke: String,
+    /// Text content for text nodes.
+    #[serde(default)]
+    pub text: String,
+    /// Human-readable layer or screen name.
+    #[serde(default)]
+    pub name: String,
+    /// Text size in world pixels.
+    #[serde(default = "default_font_size")]
+    pub font_size: f64,
+    /// Frame layout mode.
+    #[serde(default)]
+    pub layout: LayoutMode,
+    /// Frame inner padding.
+    #[serde(default = "default_padding")]
+    pub padding: f64,
+    /// Gap between stacked children.
+    #[serde(default = "default_gap")]
+    pub gap: f64,
 }
 
 /// Ordered scene graph backed by [`BTreeMap`] for deterministic iteration.
@@ -392,6 +544,14 @@ impl SceneGraph {
                         z_index: n.z_index.value,
                         parent: eff_parent,
                         order: n.order.value.clone(),
+                        fill: n.fill.value.clone(),
+                        stroke: n.stroke.value.clone(),
+                        text: n.text.value.clone(),
+                        name: n.name.value.clone(),
+                        font_size: n.font_size.value,
+                        layout: n.layout.value,
+                        padding: n.padding.value,
+                        gap: n.gap.value,
                     })
                 } else {
                     None
@@ -402,9 +562,9 @@ impl SceneGraph {
         items
     }
 
-    /// Returns visible nodes in deterministic DFS pre-order sorted by `(order, id)` at each level.
+    /// Visible nodes with stored bounds, before stack layout is applied.
     #[must_use]
-    pub fn visible_nodes(&self) -> Vec<VisibleNode> {
+    pub fn stored_visible_nodes(&self) -> Vec<VisibleNode> {
         let mut buckets: BTreeMap<Option<NodeId>, Vec<VisibleNode>> = BTreeMap::new();
         let mut visible_count = 0usize;
 
@@ -418,6 +578,14 @@ impl SceneGraph {
                 z_index: n.z_index.value,
                 parent: eff_parent,
                 order: n.order.value.clone(),
+                fill: n.fill.value.clone(),
+                stroke: n.stroke.value.clone(),
+                text: n.text.value.clone(),
+                name: n.name.value.clone(),
+                font_size: n.font_size.value,
+                layout: n.layout.value,
+                padding: n.padding.value,
+                gap: n.gap.value,
             });
         }
 
@@ -431,6 +599,14 @@ impl SceneGraph {
         out
     }
 
+    /// Returns visible nodes in deterministic DFS pre-order, with stack layout applied.
+    #[must_use]
+    pub fn visible_nodes(&self) -> Vec<VisibleNode> {
+        let mut nodes = self.stored_visible_nodes();
+        apply_stack_layout(&mut nodes);
+        nodes
+    }
+
     /// Returns the topmost visible node containing `world_point`, if any.
     #[must_use]
     pub fn hit_test(&self, world_point: Vec2) -> Option<NodeId> {
@@ -439,6 +615,62 @@ impl SceneGraph {
             .rev()
             .find(|node| node.bounds.contains(world_point))
             .map(|node| node.id)
+    }
+}
+
+fn apply_stack_layout(nodes: &mut [VisibleNode]) {
+    let frame_ids: Vec<NodeId> = nodes
+        .iter()
+        .filter(|node| node.kind == NodeKind::Frame && node.layout == LayoutMode::Stack)
+        .map(|node| node.id)
+        .collect();
+    for frame_id in frame_ids {
+        let Some(frame) = nodes.iter().find(|node| node.id == frame_id).cloned() else {
+            continue;
+        };
+        let child_ids: Vec<NodeId> = nodes
+            .iter()
+            .filter(|node| node.parent == Some(frame_id))
+            .map(|node| node.id)
+            .collect();
+        let mut cursor_y = frame.bounds.y + frame.padding.max(0.0);
+        let child_x = frame.bounds.x + frame.padding.max(0.0);
+        let gap = frame.gap.max(0.0);
+        for child_id in child_ids {
+            let Some(child) = nodes.iter().find(|node| node.id == child_id) else {
+                continue;
+            };
+            let dx = child_x - child.bounds.x;
+            let dy = cursor_y - child.bounds.y;
+            let height = child.bounds.height;
+            translate_subtree(nodes, child_id, dx, dy);
+            cursor_y += height + gap;
+        }
+    }
+}
+
+fn translate_subtree(nodes: &mut [VisibleNode], root: NodeId, dx: f64, dy: f64) {
+    if dx == 0.0 && dy == 0.0 {
+        return;
+    }
+    let mut moved = BTreeSet::new();
+    moved.insert(root);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for node in nodes.iter() {
+            if let Some(parent) = node.parent {
+                if moved.contains(&parent) && moved.insert(node.id) {
+                    grew = true;
+                }
+            }
+        }
+    }
+    for node in nodes.iter_mut() {
+        if moved.contains(&node.id) {
+            node.bounds.x += dx;
+            node.bounds.y += dy;
+        }
     }
 }
 

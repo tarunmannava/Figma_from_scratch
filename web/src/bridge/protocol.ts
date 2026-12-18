@@ -3,7 +3,9 @@
  * Boundary rule: pure data definitions only; no DOM, Canvas, or network APIs.
  */
 
-export type NodeKind = "Rectangle" | "Ellipse" | "Frame";
+export type NodeKind = "Rectangle" | "Ellipse" | "Frame" | "Text";
+
+export type LayoutMode = "None" | "Stack";
 
 export type SaveStatus = "Saved" | "UnsavedChanges" | "Saving" | "SaveError";
 
@@ -34,6 +36,14 @@ export interface VisibleNode {
   z_index: number;
   parent: NodeId | null;
   order: string;
+  fill: string;
+  stroke: string;
+  text: string;
+  name: string;
+  font_size: number;
+  layout: LayoutMode;
+  padding: number;
+  gap: number;
 }
 
 export interface Camera {
@@ -83,6 +93,44 @@ export type Command =
         parent: NodeId | null;
         order: string;
       };
+    }
+  | {
+      SetFill: {
+        id: NodeId;
+        fill: string;
+      };
+    }
+  | {
+      SetStroke: {
+        id: NodeId;
+        stroke: string;
+      };
+    }
+  | {
+      SetText: {
+        id: NodeId;
+        text: string;
+      };
+    }
+  | {
+      SetName: {
+        id: NodeId;
+        name: string;
+      };
+    }
+  | {
+      SetFontSize: {
+        id: NodeId;
+        font_size: number;
+      };
+    }
+  | {
+      SetLayout: {
+        id: NodeId;
+        mode: LayoutMode;
+        padding: number;
+        gap: number;
+      };
     };
 
 export interface OpId {
@@ -127,6 +175,44 @@ export type OpPayload =
         id: NodeId;
         parent: NodeId | null;
         order: string;
+      };
+    }
+  | {
+      SetFill: {
+        id: NodeId;
+        fill: string;
+      };
+    }
+  | {
+      SetStroke: {
+        id: NodeId;
+        stroke: string;
+      };
+    }
+  | {
+      SetText: {
+        id: NodeId;
+        text: string;
+      };
+    }
+  | {
+      SetName: {
+        id: NodeId;
+        name: string;
+      };
+    }
+  | {
+      SetFontSize: {
+        id: NodeId;
+        font_size: number;
+      };
+    }
+  | {
+      SetLayout: {
+        id: NodeId;
+        mode: LayoutMode;
+        padding: number;
+        gap: number;
       };
     };
 
