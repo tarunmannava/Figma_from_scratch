@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 7 — Client Identity, Reconnect Catch-Up & Snapshot Compaction",
   "max_critic_retries": 3,
-  "tasks_since_retro": 2,
+  "tasks_since_retro": 3,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -49,7 +49,7 @@
       "id": "T019",
       "feature_id": "F2.1",
       "title": "Compact project ops into a durable snapshot",
-      "status": "todo",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
         "crates/collab-server/src/main.rs",

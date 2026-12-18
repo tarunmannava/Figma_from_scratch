@@ -575,6 +575,22 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 040 — Snapshot Compaction (T019)
+- **Status**: Verified. `make check` passed. Sprint 7 complete.
+- **Goal**: Compact a project's op log into a durable snapshot without losing newer ops or changing state.
+- **Verification Run**:
+  - `make check`; `cargo test -p collab-server` (store + HTTP compaction tests).
+  - File-backed close/reopen after compaction replays snapshot + tail to the live `state_hash`.
+- **What Verification Caught / Observed**:
+  - Snapshots existed but the op log grew forever; nothing pruned it.
+  - Clippy's `too_many_lines` rejected piling HTTP compaction asserts into the sync test, so they became a dedicated endpoint test.
+  - No migration was needed: the `project_ops` primary key already indexes `(project_id, seq)`, so `0001_init.sql` is unchanged.
+- **How We Improved**:
+  - `ProjectStore::compact_project` inserts the head snapshot and deletes `seq <= at_seq` in one transaction, returning `(version_id, state_hash, at_seq, pruned_ops)`; ops appended later survive. `POST /api/v1/projects/:id/compact` requires a write role; ordinary snapshots stay non-destructive so T018 catch-up keeps its log.
+  - Known seam: after compaction, T018 catch-up only receives tail ops, so a client missing pre-snapshot ops needs snapshot delivery — candidate for the Sprint 7 retrospective / Sprint 8. Human checkpoint: Sprint 7 ends here.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

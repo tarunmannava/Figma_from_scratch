@@ -285,57 +285,120 @@ impl ProjectStore {
     pub fn create_snapshot(&self, project_id: &ProjectId, label: &str) -> Result<u64, StoreError> {
         let mut conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
         let tx = conn.transaction()?;
-
-        let head_seq_i64: Option<i64> = tx
-            .query_row(
-                "SELECT head_seq FROM projects WHERE id = ?1",
-                params![project_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let at_seq_i64 = head_seq_i64.ok_or(StoreError::ProjectNotFound)?;
-
-        let parent_version: Option<i64> = tx
-            .query_row(
-                "SELECT version_id FROM project_snapshots WHERE project_id = ?1 ORDER BY version_id DESC LIMIT 1",
-                params![project_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()?;
-
-        let entry = load_project_with_conn(&tx, project_id)?;
-        let payload = SnapshotPayload {
-            clock: entry.doc.clock,
-            next_seq: entry.doc.next_seq,
-            nodes: entry.doc.scene.nodes.values().cloned().collect(),
-            applied_ops: entry.doc.applied_ops.iter().copied().collect(),
-        };
-        let snapshot_json = serde_json::to_string(&payload)?;
-        let state_hash_hex = encode_hash(entry.doc.state_hash());
-        let clean_label = if label.trim().is_empty() {
-            "checkpoint".to_string()
-        } else {
-            label.trim().to_string()
-        };
-
-        tx.execute(
-            "INSERT INTO project_snapshots (project_id, parent_version_id, label, snapshot_json, state_hash, at_op_seq)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                project_id.as_str(),
-                parent_version,
-                clean_label,
-                snapshot_json,
-                state_hash_hex,
-                at_seq_i64
-            ],
-        )?;
-
-        let version_id =
-            u64::try_from(tx.last_insert_rowid()).map_err(|_| StoreError::CorruptEncoding)?;
+        let (version_id, _, _, _) = insert_snapshot(&tx, project_id, label, false)?;
         tx.commit()?;
         Ok(version_id)
     }
+
+    /// Compacts `project_id`: durably snapshots the current head and, in the
+    /// same transaction, prunes every op at or below the snapshot `seq`.
+    /// Ops appended after compaction are preserved, and reopening replays
+    /// snapshot + tail to the same `state_hash` (`T019`).
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the project does not exist or DB fails.
+    pub fn compact_project(
+        &self,
+        project_id: &ProjectId,
+        label: &str,
+    ) -> Result<CompactionResult, StoreError> {
+        let mut conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        let (version_id, state_hash, at_seq, pruned_ops) =
+            insert_snapshot(&tx, project_id, label, true)?;
+        tx.commit()?;
+        Ok(CompactionResult {
+            version_id,
+            state_hash,
+            at_seq,
+            pruned_ops,
+        })
+    }
+}
+
+/// Outcome of [`ProjectStore::compact_project`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionResult {
+    /// Snapshot version that now anchors replay.
+    pub version_id: u64,
+    /// Canonical `state_hash` stored in the snapshot.
+    pub state_hash: u64,
+    /// Op sequence the snapshot was taken at.
+    pub at_seq: u64,
+    /// Number of persisted ops pruned at or below `at_seq`.
+    pub pruned_ops: u64,
+}
+
+/// Inserts a snapshot of the replayed head inside `tx`; when `prune` is set,
+/// also deletes ops at or below the snapshot `seq` in the same transaction.
+/// Returns `(version_id, state_hash, at_seq, pruned_ops)`.
+fn insert_snapshot(
+    tx: &rusqlite::Transaction<'_>,
+    project_id: &ProjectId,
+    label: &str,
+    prune: bool,
+) -> Result<(u64, u64, u64, u64), StoreError> {
+    let head_seq_i64: Option<i64> = tx
+        .query_row(
+            "SELECT head_seq FROM projects WHERE id = ?1",
+            params![project_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let at_seq_i64 = head_seq_i64.ok_or(StoreError::ProjectNotFound)?;
+    let at_seq = u64::try_from(at_seq_i64).map_err(|_| StoreError::CorruptEncoding)?;
+
+    let parent_version: Option<i64> = tx
+        .query_row(
+            "SELECT version_id FROM project_snapshots WHERE project_id = ?1 ORDER BY version_id DESC LIMIT 1",
+            params![project_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    let entry = load_project_with_conn(tx, project_id)?;
+    let payload = SnapshotPayload {
+        clock: entry.doc.clock,
+        next_seq: entry.doc.next_seq,
+        nodes: entry.doc.scene.nodes.values().cloned().collect(),
+        applied_ops: entry.doc.applied_ops.iter().copied().collect(),
+    };
+    let snapshot_json = serde_json::to_string(&payload)?;
+    let state_hash = entry.doc.state_hash();
+    let state_hash_hex = encode_hash(state_hash);
+    let clean_label = if label.trim().is_empty() {
+        "checkpoint".to_string()
+    } else {
+        label.trim().to_string()
+    };
+
+    tx.execute(
+        "INSERT INTO project_snapshots (project_id, parent_version_id, label, snapshot_json, state_hash, at_op_seq)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            project_id.as_str(),
+            parent_version,
+            clean_label,
+            snapshot_json,
+            state_hash_hex,
+            at_seq_i64
+        ],
+    )?;
+
+    let version_id =
+        u64::try_from(tx.last_insert_rowid()).map_err(|_| StoreError::CorruptEncoding)?;
+
+    let pruned_ops = if prune {
+        let deleted = tx.execute(
+            "DELETE FROM project_ops WHERE project_id = ?1 AND seq <= ?2",
+            params![project_id.as_str(), at_seq_i64],
+        )?;
+        u64::try_from(deleted).map_err(|_| StoreError::CorruptEncoding)?
+    } else {
+        0
+    };
+
+    Ok((version_id, state_hash, at_seq, pruned_ops))
 }
 
 fn run_migrations(conn: &mut Connection) -> Result<(), StoreError> {
@@ -556,6 +619,113 @@ mod tests {
                 assert_eq!(entry.save_status, SaveStatus::Saved);
                 assert_eq!(entry.doc.scene.visible_nodes().len(), 2);
             }
+        }
+    }
+
+    #[test]
+    fn compaction_prunes_snapshot_ops_preserves_tail_and_reopen_matches() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let db_path = dir.path().join("compact.db");
+        let Some(pid) = ProjectId::parse("compact-a") else {
+            return;
+        };
+
+        let mut live_doc = Document::new(ClientId(7));
+        let Ok(op1) = live_doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 10.0,
+            y: 20.0,
+            width: 140.0,
+            height: 90.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let Ok(op2) = live_doc.dispatch(&Command::MoveNode {
+            id: NodeId {
+                client: ClientId(7),
+                seq: 1,
+            },
+            x: 80.0,
+            y: 120.0,
+        }) else {
+            return;
+        };
+        {
+            let Ok(store) = ProjectStore::open_file(&db_path) else {
+                return;
+            };
+            assert!(store.create_project("compact-a", "Compact").is_ok());
+            for op in [&op1, &op2] {
+                assert!(store
+                    .append_op(&ProjectEnvelope {
+                        project_id: pid.clone(),
+                        op: op.clone(),
+                    })
+                    .is_ok());
+            }
+            let hash = store.load_project(&pid).map_or(0, |e| e.doc.state_hash());
+            let compacted = store.compact_project(&pid, "compact-v1");
+            assert!(matches!(
+                compacted,
+                Ok(CompactionResult {
+                    at_seq: 2,
+                    pruned_ops: 2,
+                    ..
+                })
+            ));
+            if let Ok(result) = &compacted {
+                assert_eq!(result.state_hash, hash);
+            }
+            // Log is pruned to the snapshot; head seq is not rewound.
+            assert!(matches!(store.project_ops(&pid), Ok((2, ref ops)) if ops.is_empty()));
+
+            // Tail op appended after compaction must survive.
+            let Ok(op3) = live_doc.dispatch(&Command::CreateNode {
+                kind: NodeKind::Ellipse,
+                x: 200.0,
+                y: 50.0,
+                width: 60.0,
+                height: 60.0,
+                z_index: 2,
+            }) else {
+                return;
+            };
+            assert!(store
+                .append_op(&ProjectEnvelope {
+                    project_id: pid.clone(),
+                    op: op3,
+                })
+                .is_ok());
+            assert!(matches!(store.project_ops(&pid), Ok((3, ref ops)) if ops.len() == 1));
+        }
+
+        // Close and reopen: snapshot + tail replay to the live hash.
+        let Ok(store) = ProjectStore::open_file(&db_path) else {
+            return;
+        };
+        let loaded = store.load_project(&pid);
+        assert!(loaded.is_ok());
+        if let Ok(entry) = loaded {
+            assert_eq!(entry.doc.state_hash(), live_doc.state_hash());
+            assert_eq!(entry.save_status, SaveStatus::Saved);
+            assert_eq!(entry.doc.scene.visible_nodes().len(), 2);
+        }
+
+        // Compacting again at the new head prunes the tail too, hash stable.
+        let again = store.compact_project(&pid, "compact-v2");
+        assert!(matches!(
+            again,
+            Ok(CompactionResult {
+                at_seq: 3,
+                pruned_ops: 1,
+                ..
+            })
+        ));
+        if let Ok(entry) = store.load_project(&pid) {
+            assert_eq!(entry.doc.state_hash(), live_doc.state_hash());
         }
     }
 

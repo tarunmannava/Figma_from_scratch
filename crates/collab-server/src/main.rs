@@ -120,6 +120,20 @@ struct CreateSnapshotResponse {
     state_hash: String,
 }
 
+#[derive(Deserialize)]
+struct CompactProjectRequest {
+    #[serde(default)]
+    label: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CompactProjectResponse {
+    version_id: u64,
+    state_hash: String,
+    at_op_seq: u64,
+    pruned_ops: u64,
+}
+
 #[derive(Serialize)]
 struct WsAckResponse {
     kind: &'static str,
@@ -220,6 +234,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/v1/projects", get(list_projects).post(create_project))
         .route("/api/v1/projects/:id", get(get_project))
         .route("/api/v1/projects/:id/snapshots", post(create_snapshot))
+        .route("/api/v1/projects/:id/compact", post(compact_project))
         .route("/ws/v1/projects/:id", get(ws_project_handler))
         .layer(middleware::from_fn(cors_middleware))
         .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES))
@@ -384,6 +399,32 @@ async fn create_snapshot(
         Json(CreateSnapshotResponse {
             version_id,
             state_hash: format!("{:016x}", entry.doc.state_hash()),
+        }),
+    ))
+}
+
+/// Compacts a project into a durable snapshot and prunes ops at or below
+/// the snapshot seq (`T019`). Requires a write role, like snapshot creation.
+async fn compact_project(
+    State(state): State<AppState>,
+    AxumPath(raw_id): AxumPath<String>,
+    headers: HeaderMap,
+    Json(req): Json<CompactProjectRequest>,
+) -> Result<(StatusCode, Json<CompactProjectResponse>), ApiError> {
+    state.auth.check_origin(&headers)?;
+    let (_, identity) = state.auth.authenticate_headers(&headers)?;
+    let project_id = parse_project_id(&raw_id)?;
+    state.auth.authorize_project(&identity, &project_id, true)?;
+
+    let label = req.label.as_deref().unwrap_or("compaction");
+    let result = state.store.compact_project(&project_id, label)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CompactProjectResponse {
+            version_id: result.version_id,
+            state_hash: format!("{:016x}", result.state_hash),
+            at_op_seq: result.at_seq,
+            pruned_ops: result.pruned_ops,
         }),
     ))
 }
@@ -864,6 +905,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn compaction_endpoint_prunes_ops_and_preserves_hash() {
+        let Some((addr, state)) = spawn_test_server().await else {
+            return;
+        };
+        assert!(state.store.create_project("proj-a", "Alpha").is_ok());
+        register_user(
+            &state,
+            "tok-alice",
+            "alice",
+            10,
+            vec![("proj-a", Role::Owner)],
+        );
+        let Some(pid) = ProjectId::parse("proj-a") else {
+            return;
+        };
+        let mut doc = Document::new(ClientId(10));
+        let Ok(op) = doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 20.0,
+            y: 30.0,
+            width: 100.0,
+            height: 60.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        assert!(state
+            .store
+            .append_op(&ProjectEnvelope {
+                project_id: pid,
+                op,
+            })
+            .is_ok());
+        let expected_hash = format!("{:016x}", doc.state_hash());
+
+        let (compact_st, compact_body) = http_call(
+            addr,
+            "POST",
+            "/api/v1/projects/proj-a/compact",
+            Some("tok-alice"),
+            Some(r#"{"label":"compact-v1"}"#),
+        )
+        .await;
+        assert_eq!(compact_st, 201);
+        assert!(compact_body.contains(&expected_hash));
+        assert!(compact_body.contains("\"at_op_seq\":1"));
+        assert!(compact_body.contains("\"pruned_ops\":1"));
+
+        let (get_st, get_body) = http_call(
+            addr,
+            "GET",
+            "/api/v1/projects/proj-a",
+            Some("tok-alice"),
+            None,
+        )
+        .await;
+        assert_eq!(get_st, 200);
+        assert!(get_body.contains(&expected_hash));
+        assert!(get_body.contains("\"head_seq\":1"));
+        assert!(get_body.contains("\"ops\":[]"));
+    }
+
+    #[tokio::test]
     async fn unauthenticated_and_cross_project_calls_rejected() {
         let Some((addr, state)) = spawn_test_server().await else {
             return;
@@ -910,6 +1014,16 @@ mod tests {
         )
         .await;
         assert_eq!(st_cross_snap, 403);
+
+        let (st_cross_compact, _) = http_call(
+            addr,
+            "POST",
+            "/api/v1/projects/proj-b/compact",
+            Some("tok-alice"),
+            Some(r#"{"label":"theft"}"#),
+        )
+        .await;
+        assert_eq!(st_cross_compact, 403);
 
         if let Some(req) = ws_request(
             &format!("ws://{addr}/ws/v1/projects/proj-b"),
