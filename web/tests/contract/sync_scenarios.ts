@@ -297,6 +297,65 @@ export async function runSyncScenarios(ctx: SyncScenarioContext): Promise<void> 
     "Bob returns to Saved after catch-up with no local edits",
   );
 
+  // 6c. Snapshot-aware catch-up (T027): Bob disconnects, Alice persists an
+  // op, the server compacts (pruning that op from the log), then Alice
+  // persists a tail op. Bob missed the pruned op, so op-only catch-up
+  // cannot converge — reconnect must install the snapshot, apply the tail,
+  // and return to Saved at the server hash.
+  syncBob.disconnectProject("proj-a");
+  bridgeAlice.dispatch({
+    CreateNode: {
+      kind: "Rectangle",
+      x: 420,
+      y: 440,
+      width: 70,
+      height: 50,
+      z_index: 8,
+    },
+  });
+  await waitForCondition(
+    [syncAlice],
+    () => bridgeAlice.projectSaveStatus("proj-a") === "Saved",
+    "Alice's pre-compaction op is persisted",
+  );
+  const compactResp = await fetch(`${baseUrl}/api/v1/projects/proj-a/compact`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${tokenAlice}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ label: "scenario-compact" }),
+  });
+  assertTrue(compactResp.ok, "mock server compaction succeeds");
+  const bobNodesBeforeCompactCatchUp = bridgeBob.snapshot().nodes.length;
+  bridgeAlice.dispatch({
+    CreateNode: {
+      kind: "Ellipse",
+      x: 520,
+      y: 540,
+      width: 40,
+      height: 40,
+      z_index: 9,
+    },
+  });
+  await waitForCondition(
+    [syncAlice],
+    () => bridgeAlice.projectSaveStatus("proj-a") === "Saved",
+    "Alice's post-compaction tail op is persisted",
+  );
+  await syncBob.connectProject("proj-a");
+  assertEqual(
+    bridgeBob.projectStateHash("proj-a"),
+    bridgeAlice.projectStateHash("proj-a"),
+    "Bob converges via snapshot + tail after compaction",
+  );
+  assertEqual(bridgeBob.snapshot().nodes.length, bobNodesBeforeCompactCatchUp + 2);
+  assertEqual(
+    bridgeBob.projectSaveStatus("proj-a"),
+    "Saved",
+    "Bob returns to Saved after compacted catch-up",
+  );
+
   // 7. Adversarial: Viewer cannot mutate & spoofed ClientId is rejected
   const hashBeforeAdversarial = bridgeAlice.projectStateHash("proj-a");
   const bridgeViewer = CanvasBridge.createWithSyncWasm(30);

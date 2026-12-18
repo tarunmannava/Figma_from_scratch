@@ -606,6 +606,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 042 — Snapshot-Aware Catch-Up (T027, outer loop)
+- **Status**: Verified. `make check` passed.
+- **Goal**: Keep reconnect catch-up correct after T019 compaction prunes the op log.
+- **Verification Run**:
+  - `make check`; `node web/tests/contract/sync_contract.mjs` scenario 6c; `cargo test -p canvas-wasm snapshot`.
+- **What Verification Caught / Observed**:
+  - Op-only catch-up cannot converge for a client that missed pruned ops; visible-node projections cannot fix it either, because `state_hash` covers LWW stamps that projections drop.
+- **How We Improved**:
+  - Project detail now carries the latest snapshot (full node records + `at_seq`/`state_hash` anchors) via `ProjectStore::latest_snapshot`.
+  - WASM gained `export_snapshot_json`/`install_snapshot_json`; the client applies ops first, and only installs the snapshot when that cannot reach the server hash and no local ops are pending (unsent edits are never wiped), then re-applies the tail. Scenario 6c compacts mid-disconnect and Bob still converges to `Saved`.
+  - Outer loop continues: next is `T026`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

@@ -278,6 +278,47 @@ impl ProjectStore {
         Ok((head_seq, ops))
     }
 
+    /// Returns the latest snapshot for catch-up after compaction, if any.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::ProjectNotFound`] or DB/deserialization errors.
+    pub fn latest_snapshot(
+        &self,
+        project_id: &ProjectId,
+    ) -> Result<Option<SnapshotCatchUp>, StoreError> {
+        let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let exists: Option<String> = conn
+            .query_row(
+                "SELECT id FROM projects WHERE id = ?1",
+                params![project_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(StoreError::ProjectNotFound);
+        }
+        let row: Option<(String, String, i64)> = conn
+            .query_row(
+                "SELECT snapshot_json, state_hash, at_op_seq FROM project_snapshots
+                 WHERE project_id = ?1 ORDER BY version_id DESC LIMIT 1",
+                params![project_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((snapshot_json, state_hash, at_seq_i64)) = row else {
+            return Ok(None);
+        };
+        let payload: SnapshotPayload = serde_json::from_str(&snapshot_json)?;
+        Ok(Some(SnapshotCatchUp {
+            at_seq: u64::try_from(at_seq_i64).map_err(|_| StoreError::CorruptEncoding)?,
+            state_hash,
+            clock: payload.clock,
+            next_seq: payload.next_seq,
+            nodes: payload.nodes,
+            applied_ops: payload.applied_ops,
+        }))
+    }
+
     /// Saves a named version snapshot for `project_id` at its current `head_seq`.
     ///
     /// # Errors
@@ -314,6 +355,26 @@ impl ProjectStore {
             pruned_ops,
         })
     }
+}
+
+/// Latest snapshot state shipped to clients for catch-up after compaction.
+/// Mirrors the stored snapshot payload plus its `seq`/hash anchors; the node
+/// records carry their LWW stamps so an installing client reproduces the
+/// exact server `state_hash`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotCatchUp {
+    /// Op sequence the snapshot was taken at.
+    pub at_seq: u64,
+    /// 16-char lowercase hex `state_hash` at `at_seq`.
+    pub state_hash: String,
+    /// Lamport clock at snapshot time.
+    pub clock: LamportClock,
+    /// Next node sequence counter at snapshot time.
+    pub next_seq: u64,
+    /// Full node records (with stamps) at snapshot time.
+    pub nodes: Vec<NodeRecord>,
+    /// Op ids already applied at snapshot time.
+    pub applied_ops: Vec<OpId>,
 }
 
 /// Outcome of [`ProjectStore::compact_project`].

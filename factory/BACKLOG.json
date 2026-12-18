@@ -2,14 +2,14 @@
   "version": 1,
   "active_sprint": "Sprint 8 — Close the Catch-Up Seam, Text & Zoom Fidelity",
   "max_critic_retries": 3,
-  "tasks_since_retro": 0,
+  "tasks_since_retro": 1,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
       "id": "T027",
       "feature_id": "F2.1",
       "title": "Snapshot-aware catch-up after compaction",
-      "status": "todo",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
         "crates/collab-server/src/main.rs",

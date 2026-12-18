@@ -107,6 +107,8 @@ struct ProjectDetailResponse {
     /// Persisted op log in `seq` order, for reconnect catch-up (`T018`).
     ops: Vec<Op>,
     head_seq: u64,
+    /// Latest snapshot for catch-up after compaction pruned the log (`T027`).
+    snapshot: Option<collab_server::store::SnapshotCatchUp>,
 }
 
 #[derive(Deserialize)]
@@ -373,11 +375,13 @@ async fn get_project(
     let entry = state.store.load_project(&project_id)?;
     let visible_nodes = entry.doc.scene.visible_nodes();
     let (head_seq, ops) = state.store.project_ops(&project_id)?;
+    let snapshot = state.store.latest_snapshot(&project_id)?;
     Ok(Json(ProjectDetailResponse {
         project: ProjectSummaryDto::from(entry.summary()),
         visible_nodes,
         ops,
         head_seq,
+        snapshot,
     }))
 }
 
@@ -965,6 +969,9 @@ mod tests {
         assert!(get_body.contains(&expected_hash));
         assert!(get_body.contains("\"head_seq\":1"));
         assert!(get_body.contains("\"ops\":[]"));
+        // T027: detail also carries the snapshot a pruned-out client needs.
+        assert!(get_body.contains("\"snapshot\":{\"at_seq\":1"));
+        assert!(get_body.contains("\"nodes\":[{"));
     }
 
     #[tokio::test]

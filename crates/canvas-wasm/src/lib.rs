@@ -7,8 +7,8 @@
 
 use canvas_core::scene::FractionalOrder;
 use canvas_core::{
-    Camera, ClientId, Command, LamportClock, Op, OpId, OpPayload, ProjectEnvelope, ProjectId,
-    ProjectSummary, SaveStatus, Vec2, VisibleNode, WorkspaceStore,
+    Camera, ClientId, Command, LamportClock, NodeRecord, Op, OpId, OpPayload, ProjectEnvelope,
+    ProjectId, ProjectSummary, SaveStatus, Vec2, VisibleNode, WorkspaceStore,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -38,6 +38,17 @@ impl From<ProjectSummary> for WasmProjectSummary {
             node_count: s.node_count,
         }
     }
+}
+
+/// Snapshot payload for catch-up after compaction (`T027`): full node
+/// records with LWW stamps, so installing it reproduces the server hash.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SnapshotInstallDto {
+    project_id: String,
+    clock: LamportClock,
+    next_seq: u64,
+    nodes: Vec<NodeRecord>,
+    applied_ops: Vec<OpId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,6 +205,45 @@ impl CanvasEngine {
     #[must_use]
     pub fn client_id_value(&self) -> u64 {
         self.client_id
+    }
+
+    /// Host-testable export of the active project's snapshot payload
+    /// (`clock`, `next_seq`, node records, applied ops) for catch-up.
+    ///
+    /// # Errors
+    /// Returns an error if the active project is missing or serialization fails.
+    pub fn export_snapshot_str(&self) -> Result<String, String> {
+        let entry = self.active_entry()?;
+        let payload = SnapshotInstallDto {
+            project_id: self.active_id.as_str().to_string(),
+            clock: entry.doc.clock,
+            next_seq: entry.doc.next_seq,
+            nodes: entry.doc.scene.nodes.values().cloned().collect(),
+            applied_ops: entry.doc.applied_ops.iter().copied().collect(),
+        };
+        serde_json::to_string(&payload).map_err(|e| format!("snapshot serialization failed: {e}"))
+    }
+
+    /// Host-testable install of a snapshot payload into its project,
+    /// replacing scene/clock/sequence state. Returns the resulting
+    /// `state_hash` hex, which matches the server's snapshot hash.
+    ///
+    /// # Errors
+    /// Returns an error if JSON is malformed or the project does not exist.
+    pub fn install_snapshot_str(&mut self, snapshot_json: &str) -> Result<String, String> {
+        let payload: SnapshotInstallDto = serde_json::from_str(snapshot_json)
+            .map_err(|e| format!("invalid snapshot json: {e}"))?;
+        let project_id = ProjectId::parse(&payload.project_id)
+            .ok_or_else(|| "invalid snapshot project id".to_string())?;
+        let entry = self
+            .workspace
+            .get_mut(&project_id)
+            .ok_or_else(|| "snapshot project missing".to_string())?;
+        entry.doc.clock = payload.clock;
+        entry.doc.next_seq = payload.next_seq;
+        entry.doc.scene.nodes = payload.nodes.into_iter().map(|rec| (rec.id, rec)).collect();
+        entry.doc.applied_ops = payload.applied_ops.into_iter().collect();
+        Ok(format!("{:016x}", entry.doc.state_hash()))
     }
 
     /// Host-testable project creation + activation.
@@ -541,6 +591,26 @@ impl CanvasEngine {
         self.client_id_value()
     }
 
+    /// Exports the active project's snapshot payload JSON (see
+    /// [`CanvasEngine::export_snapshot_str`]).
+    ///
+    /// # Errors
+    /// Returns a JS string error if serialization fails.
+    pub fn export_snapshot_json(&self) -> Result<String, JsValue> {
+        self.export_snapshot_str()
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Installs a snapshot payload JSON into its project (see
+    /// [`CanvasEngine::install_snapshot_str`]).
+    ///
+    /// # Errors
+    /// Returns a JS string error if the payload or project is invalid.
+    pub fn install_snapshot_json(&mut self, snapshot_json: &str) -> Result<String, JsValue> {
+        self.install_snapshot_str(snapshot_json)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
     /// Dispatches a JSON-serialized [`Command`] and returns the resulting [`Op`] as JSON.
     ///
     /// # Errors
@@ -790,6 +860,29 @@ mod tests {
         assert!(engine.create_project_str("proj-2", "Project 2").is_ok());
         let op2 = engine.dispatch_command_str(create_cmd);
         assert!(matches!(op2, Ok(ref s) if s.contains("\"client\":20")));
+    }
+
+    #[test]
+    fn snapshot_export_install_roundtrips_state_hash() {
+        let mut source = CanvasEngine::new(7);
+        let create_cmd = r#"{"CreateNode":{"kind":"Rectangle","x":10.0,"y":20.0,"width":100.0,"height":50.0,"z_index":1}}"#;
+        assert!(source.dispatch_command_str(create_cmd).is_ok());
+        let snapshot = source.export_snapshot_str();
+        assert!(snapshot.is_ok());
+        let Ok(snapshot_json) = snapshot else {
+            return;
+        };
+
+        let mut target = CanvasEngine::new(9);
+        assert_ne!(target.state_hash_hex(), source.state_hash_hex());
+        let installed = target.install_snapshot_str(&snapshot_json);
+        assert_eq!(installed, Ok(source.state_hash_hex()));
+        assert_eq!(target.visible_nodes_str(), source.visible_nodes_str());
+
+        // Unknown projects and malformed payloads are rejected, not panics.
+        assert!(target.install_snapshot_str("{bad").is_err());
+        let missing = snapshot_json.replace("proj-1", "proj-9");
+        assert!(target.install_snapshot_str(&missing).is_err());
     }
 
     #[test]

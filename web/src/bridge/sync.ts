@@ -69,6 +69,8 @@ interface SessionIdentityResponse {
 interface ProjectDetailWithOps extends ProjectDetailResponse {
   ops?: Op[];
   head_seq?: number;
+  /** Latest snapshot (with `at_seq`/`state_hash` anchors) for T027. */
+  snapshot?: { at_seq?: number; state_hash?: string } & Record<string, unknown>;
 }
 
 export interface WsPresenceLeaveMessage {
@@ -286,7 +288,7 @@ export class CollabSyncClient {
       `/api/v1/projects/${encodeURIComponent(id)}`,
     );
     this.bridge.ensureProject(detail.project.id, detail.project.name);
-    this.applyDetailOps(detail.project.id, detail);
+    this.convergeFromDetail(detail.project.id, detail);
     if (detail.project.state_hash === this.bridge.projectStateHash(detail.project.id)) {
       this.bridge.ackSaved(detail.project.state_hash, detail.project.id);
     }
@@ -311,6 +313,34 @@ export class CollabSyncClient {
   }
 
   /**
+   * Converges local state from a detail response: applies the op log, and
+   * if that alone cannot reach the server hash (compaction pruned ops the
+   * client missed, T027) installs the snapshot and re-applies the tail.
+   * Snapshot install is skipped while local ops are pending, so unsent
+   * local edits are never wiped.
+   */
+  private convergeFromDetail(projectId: string, detail: ProjectDetailWithOps): void {
+    this.applyDetailOps(projectId, detail);
+    if (detail.project.state_hash === this.bridge.projectStateHash(projectId)) {
+      return;
+    }
+    const snapshot = detail.snapshot;
+    if (!snapshot || typeof snapshot !== "object") {
+      return;
+    }
+    const state = this.ensureProjectState(projectId);
+    if (state.queuedOps.length > 0 || state.inFlightOps.length > 0) {
+      return;
+    }
+    try {
+      this.bridge.installSnapshotJson(JSON.stringify({ project_id: projectId, ...snapshot }));
+    } catch {
+      return;
+    }
+    this.applyDetailOps(projectId, detail);
+  }
+
+  /**
    * Best-effort reconnect catch-up: reloads the persisted op log and, when
    * the local hash then matches the server and no local edits are pending,
    * returns SaveStatus to Saved. Failures (offline / legacy servers) leave
@@ -325,7 +355,7 @@ export class CollabSyncClient {
         return;
       }
       this.bridge.ensureProject(detail.project.id, detail.project.name);
-      this.applyDetailOps(projectId, detail);
+      this.convergeFromDetail(projectId, detail);
       const state = this.ensureProjectState(projectId);
       if (
         detail.project.state_hash === this.bridge.projectStateHash(projectId) &&

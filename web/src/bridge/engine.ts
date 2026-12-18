@@ -110,6 +110,11 @@ export class CanvasBridge {
     return this.engine.apply_project_envelope_json(envelopeJson);
   }
 
+  /** Installs a server snapshot payload, returning the resulting state hash. */
+  public installSnapshotJson(snapshotJson: string): string {
+    return this.engine.install_snapshot_json(snapshotJson);
+  }
+
   public createProject(id: string, name: string): EngineSnapshot {
     this.engine.create_project_json(id, name);
     return this.snapshot();

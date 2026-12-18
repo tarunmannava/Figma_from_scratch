@@ -204,6 +204,7 @@ function startCollabTestServer() {
   const serverEngine = new CanvasEngine(0n);
   const headSeqs = new Map();
   const projectOps = new Map();
+  const projectSnapshots = new Map();
   const rooms = new Map();
   const tokens = new Map([
     ["tok-alice", { userId: "alice", clientId: 10, roles: new Map() }],
@@ -302,6 +303,40 @@ function startCollabTestServer() {
         return;
       }
 
+      const compactMatch = /^\/api\/v1\/projects\/([^/]+)\/compact$/.exec(urlPath);
+      if (req.method === "POST" && compactMatch) {
+        const pid = decodeURIComponent(compactMatch[1]);
+        const role = auth.session.roles.get(pid);
+        if (!role) {
+          jsonResp(res, 403, { error: { code: "cross_project_forbidden", message: "denied" } });
+          return;
+        }
+        if (role === "Viewer") {
+          jsonResp(res, 403, { error: { code: "viewer_read_only", message: "read only" } });
+          return;
+        }
+        if (!getProjectSummary(pid)) {
+          jsonResp(res, 404, { error: { code: "project_not_found", message: "not found" } });
+          return;
+        }
+        serverEngine.select_project_json(pid);
+        const snapshot = JSON.parse(serverEngine.export_snapshot_json());
+        const pruned = (projectOps.get(pid) ?? []).length;
+        projectSnapshots.set(pid, {
+          ...snapshot,
+          at_seq: headSeqs.get(pid) ?? 0,
+          state_hash: serverEngine.state_hash_hex(),
+        });
+        projectOps.set(pid, []);
+        jsonResp(res, 201, {
+          version_id: 1,
+          state_hash: serverEngine.state_hash_hex(),
+          at_op_seq: headSeqs.get(pid) ?? 0,
+          pruned_ops: pruned,
+        });
+        return;
+      }
+
       const projMatch = /^\/api\/v1\/projects\/([^/]+)$/.exec(urlPath);
       if (req.method === "GET" && projMatch) {
         const pid = decodeURIComponent(projMatch[1]);
@@ -321,6 +356,7 @@ function startCollabTestServer() {
           visible_nodes: visibleNodes,
           ops: projectOps.get(pid) ?? [],
           head_seq: headSeqs.get(pid) ?? 0,
+          snapshot: projectSnapshots.get(pid) ?? null,
         });
         return;
       }
