@@ -65,6 +65,12 @@ interface SessionIdentityResponse {
   client_id?: unknown;
 }
 
+/** Project detail extended with the persisted op log for catch-up (T018). */
+interface ProjectDetailWithOps extends ProjectDetailResponse {
+  ops?: Op[];
+  head_seq?: number;
+}
+
 export interface WsPresenceLeaveMessage {
   kind: "presence_leave";
   project_id: string;
@@ -276,10 +282,11 @@ export class CollabSyncClient {
     connectWs = true,
   ): Promise<ProjectDetailResponse> {
     assertValidProjectId(id);
-    const detail = await this.requestJson<ProjectDetailResponse>(
+    const detail = await this.requestJson<ProjectDetailWithOps>(
       `/api/v1/projects/${encodeURIComponent(id)}`,
     );
     this.bridge.ensureProject(detail.project.id, detail.project.name);
+    this.applyDetailOps(detail.project.id, detail);
     if (detail.project.state_hash === this.bridge.projectStateHash(detail.project.id)) {
       this.bridge.ackSaved(detail.project.state_hash, detail.project.id);
     }
@@ -288,6 +295,49 @@ export class CollabSyncClient {
     }
     this.emitUpdate(detail.project.id);
     return detail;
+  }
+
+  /**
+   * Applies a detail response's persisted op log idempotently. Ops the
+   * client already applied are skipped by the engine, so only ops missed
+   * while disconnected change local state (T018).
+   */
+  private applyDetailOps(projectId: string, detail: ProjectDetailWithOps): void {
+    const ops = Array.isArray(detail.ops) ? detail.ops : [];
+    for (const op of ops) {
+      const envelope: ProjectEnvelope = { project_id: projectId, op };
+      this.bridge.applyProjectEnvelopeJson(JSON.stringify(envelope));
+    }
+  }
+
+  /**
+   * Best-effort reconnect catch-up: reloads the persisted op log and, when
+   * the local hash then matches the server and no local edits are pending,
+   * returns SaveStatus to Saved. Failures (offline / legacy servers) leave
+   * the WebSocket flow untouched.
+   */
+  private async catchUpProject(projectId: string): Promise<void> {
+    try {
+      const detail = await this.requestJson<ProjectDetailWithOps>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}`,
+      );
+      if (!detail.project || detail.project.id !== projectId) {
+        return;
+      }
+      this.bridge.ensureProject(detail.project.id, detail.project.name);
+      this.applyDetailOps(projectId, detail);
+      const state = this.ensureProjectState(projectId);
+      if (
+        detail.project.state_hash === this.bridge.projectStateHash(projectId) &&
+        state.queuedOps.length === 0 &&
+        state.inFlightOps.length === 0
+      ) {
+        this.bridge.ackSaved(detail.project.state_hash, projectId);
+      }
+      this.emitUpdate(projectId);
+    } catch {
+      // Catch-up is best-effort; the socket flow below still connects.
+    }
   }
 
   /** Server-derived ClientId adopted for this session, if the server offered one. */
@@ -327,7 +377,9 @@ export class CollabSyncClient {
 
   public connectProject(projectId: string): Promise<void> {
     assertValidProjectId(projectId);
-    return this.ensureSessionIdentity().then(() => this.openProjectSocket(projectId));
+    return this.ensureSessionIdentity()
+      .then(() => this.catchUpProject(projectId))
+      .then(() => this.openProjectSocket(projectId));
   }
 
   private openProjectSocket(projectId: string): Promise<void> {

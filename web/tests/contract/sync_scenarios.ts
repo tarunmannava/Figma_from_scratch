@@ -258,6 +258,45 @@ export async function runSyncScenarios(ctx: SyncScenarioContext): Promise<void> 
     "Reconnect flushes queued ops and converges",
   );
 
+  // 6b. Reconnect catch-up: Bob disconnects, Alice edits, Bob misses the
+  // broadcast. On reconnect Bob must load the missed op from the server log
+  // and return to Saved with the server's hash (T018).
+  const bobHashBeforeMiss = bridgeBob.projectStateHash("proj-a");
+  const bobNodesBeforeMiss = bridgeBob.snapshot().nodes.length;
+  syncBob.disconnectProject("proj-a");
+  bridgeAlice.dispatch({
+    CreateNode: {
+      kind: "Ellipse",
+      x: 320,
+      y: 340,
+      width: 60,
+      height: 60,
+      z_index: 7,
+    },
+  });
+  await waitForCondition(
+    [syncAlice],
+    () => bridgeAlice.projectSaveStatus("proj-a") === "Saved",
+    "Alice's missed-by-Bob op is persisted",
+  );
+  assertEqual(
+    bridgeBob.projectStateHash("proj-a"),
+    bobHashBeforeMiss,
+    "Bob is stale while disconnected",
+  );
+  await syncBob.connectProject("proj-a");
+  assertEqual(
+    bridgeBob.projectStateHash("proj-a"),
+    bridgeAlice.projectStateHash("proj-a"),
+    "Bob catches up to the server hash on reconnect",
+  );
+  assertEqual(bridgeBob.snapshot().nodes.length, bobNodesBeforeMiss + 1);
+  assertEqual(
+    bridgeBob.projectSaveStatus("proj-a"),
+    "Saved",
+    "Bob returns to Saved after catch-up with no local edits",
+  );
+
   // 7. Adversarial: Viewer cannot mutate & spoofed ClientId is rejected
   const hashBeforeAdversarial = bridgeAlice.projectStateHash("proj-a");
   const bridgeViewer = CanvasBridge.createWithSyncWasm(30);

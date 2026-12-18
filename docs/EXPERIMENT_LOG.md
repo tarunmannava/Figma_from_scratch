@@ -559,6 +559,22 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 039 — Reconnect Catch-Up (T018)
+- **Status**: Verified. `make check` passed.
+- **Goal**: A client that disconnects must converge again on reconnect, not just flush its own queued ops.
+- **Verification Run**:
+  - `make check` (includes Bombadil `collabConnectProbe`: Connect controls `offsetWidth > 0`, SaveStatus uncorrupted).
+  - `cargo test -p collab-server`; `node web/tests/contract/sync_contract.mjs` scenario 6b.
+- **What Verification Caught / Observed**:
+  - `loadProject` ignored the server state except for a hash comparison, and reconnect only reopened the socket — ops broadcast while away were lost forever.
+  - Scenario 6b asserts Bob is stale while disconnected, so the test fails without real catch-up.
+- **How We Improved**:
+  - `ProjectStore::project_ops` returns `(head_seq, ops)`; project detail now carries `ops` + `head_seq`.
+  - `connectProject` runs best-effort catch-up after session adoption and before opening the socket; ops apply idempotently, and SaveStatus returns to `Saved` when the hash matches with no local edits pending. `cargo fmt` formatting was caught and fixed by the gate.
+  - Note for T019: once compaction deletes pre-snapshot ops, catch-up must also ship snapshot state — the current log is complete only because nothing is deleted yet. Next task is `T019`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

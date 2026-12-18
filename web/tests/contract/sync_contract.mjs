@@ -203,6 +203,7 @@ function createNodeWebSocketFactory(origin) {
 function startCollabTestServer() {
   const serverEngine = new CanvasEngine(0n);
   const headSeqs = new Map();
+  const projectOps = new Map();
   const rooms = new Map();
   const tokens = new Map([
     ["tok-alice", { userId: "alice", clientId: 10, roles: new Map() }],
@@ -318,6 +319,8 @@ function startCollabTestServer() {
         jsonResp(res, 200, {
           project: { ...summary, save_status: "Saved" },
           visible_nodes: visibleNodes,
+          ops: projectOps.get(pid) ?? [],
+          head_seq: headSeqs.get(pid) ?? 0,
         });
         return;
       }
@@ -400,6 +403,11 @@ function startCollabTestServer() {
         const newlyApplied = serverEngine.apply_project_envelope_json(
           JSON.stringify({ project_id: pid, op }),
         );
+        if (newlyApplied) {
+          const log = projectOps.get(pid) ?? [];
+          log.push(op);
+          projectOps.set(pid, log);
+        }
         serverEngine.select_project_json(pid);
         const realHash = serverEngine.state_hash_hex();
         serverEngine.ack_saved_json(realHash);

@@ -247,6 +247,37 @@ impl ProjectStore {
         })
     }
 
+    /// Returns `(head_seq, ops)` with every persisted op in `seq` order, for
+    /// reconnect catch-up. Clients apply them idempotently, so ops they
+    /// already have are skipped and only missed ops change their state.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::ProjectNotFound`] or DB/deserialization errors.
+    pub fn project_ops(&self, project_id: &ProjectId) -> Result<(u64, Vec<Op>), StoreError> {
+        let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let head_seq_i64: Option<i64> = conn
+            .query_row(
+                "SELECT head_seq FROM projects WHERE id = ?1",
+                params![project_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let head_seq_i64 = head_seq_i64.ok_or(StoreError::ProjectNotFound)?;
+        let head_seq = u64::try_from(head_seq_i64).map_err(|_| StoreError::CorruptEncoding)?;
+
+        let mut stmt = conn.prepare(
+            "SELECT payload_json FROM project_ops
+             WHERE project_id = ?1
+             ORDER BY seq ASC",
+        )?;
+        let rows = stmt.query_map(params![project_id.as_str()], |row| row.get::<_, String>(0))?;
+        let mut ops = Vec::new();
+        for row in rows {
+            ops.push(serde_json::from_str::<Op>(&row?)?);
+        }
+        Ok((head_seq, ops))
+    }
+
     /// Saves a named version snapshot for `project_id` at its current `head_seq`.
     ///
     /// # Errors
@@ -526,6 +557,77 @@ mod tests {
                 assert_eq!(entry.doc.scene.visible_nodes().len(), 2);
             }
         }
+    }
+
+    #[test]
+    fn project_ops_returns_persisted_log_in_order_for_catch_up() {
+        let Ok(store) = ProjectStore::open_in_memory() else {
+            return;
+        };
+        assert!(store.create_project("proj-a", "A").is_ok());
+        let Some(pid) = ProjectId::parse("proj-a") else {
+            return;
+        };
+        assert!(matches!(store.project_ops(&pid), Ok((0, ref ops)) if ops.is_empty()));
+        let Some(missing) = ProjectId::parse("missing") else {
+            return;
+        };
+        assert!(matches!(
+            store.project_ops(&missing),
+            Err(StoreError::ProjectNotFound)
+        ));
+
+        let mut client = Document::new(ClientId(3));
+        let Ok(op1) = client.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 50.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let Ok(op2) = client.dispatch(&Command::MoveNode {
+            id: NodeId {
+                client: ClientId(3),
+                seq: 1,
+            },
+            x: 40.0,
+            y: 60.0,
+        }) else {
+            return;
+        };
+        let env1 = ProjectEnvelope {
+            project_id: pid.clone(),
+            op: op1.clone(),
+        };
+        assert!(store.append_op(&env1).is_ok());
+        // Duplicate append must not duplicate the catch-up log entry.
+        assert!(store.append_op(&env1).is_ok());
+        assert!(store
+            .append_op(&ProjectEnvelope {
+                project_id: pid.clone(),
+                op: op2.clone(),
+            })
+            .is_ok());
+
+        let loaded = store.project_ops(&pid);
+        assert!(
+            matches!(loaded, Ok((2, ref ops)) if ops.len() == 2 && ops[0] == op1 && ops[1] == op2)
+        );
+
+        // A fresh document replaying the log converges to the live hash.
+        let Ok(entry) = store.load_project(&pid) else {
+            return;
+        };
+        let mut replayed = Document::new(ClientId(9));
+        if let Ok((_, ops)) = loaded {
+            for op in &ops {
+                let _ = replayed.apply_op(op);
+            }
+        }
+        assert_eq!(replayed.state_hash(), entry.doc.state_hash());
     }
 
     #[test]

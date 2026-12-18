@@ -104,6 +104,9 @@ struct CreateProjectRequest {
 struct ProjectDetailResponse {
     project: ProjectSummaryDto,
     visible_nodes: Vec<VisibleNode>,
+    /// Persisted op log in `seq` order, for reconnect catch-up (`T018`).
+    ops: Vec<Op>,
+    head_seq: u64,
 }
 
 #[derive(Deserialize)]
@@ -354,9 +357,12 @@ async fn get_project(
 
     let entry = state.store.load_project(&project_id)?;
     let visible_nodes = entry.doc.scene.visible_nodes();
+    let (head_seq, ops) = state.store.project_ops(&project_id)?;
     Ok(Json(ProjectDetailResponse {
         project: ProjectSummaryDto::from(entry.summary()),
         visible_nodes,
+        ops,
+        head_seq,
     }))
 }
 
@@ -840,6 +846,10 @@ mod tests {
         let expected_hash = format!("{:016x}", alice_doc.state_hash());
         assert!(get_body.contains(&expected_hash));
         assert!(get_body.contains("\"save_status\":\"Saved\""));
+        // Catch-up: detail carries the persisted op log and head seq.
+        assert!(get_body.contains("\"head_seq\":1"));
+        assert!(get_body.contains("\"ops\":[{"));
+        assert!(get_body.contains("Rectangle"));
 
         let (snap_st, snap_body) = http_call(
             addr,
