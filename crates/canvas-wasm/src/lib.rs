@@ -170,6 +170,32 @@ impl CanvasEngine {
         serde_json::to_string(&hit).map_err(|e| format!("hit serialization failed: {e}"))
     }
 
+    /// Host-testable adoption of a server-derived client id for future local ops.
+    ///
+    /// Mutates each project's `Document::client_id` in place, so existing
+    /// nodes, undo history, and `state_hash` are preserved.
+    ///
+    /// # Errors
+    /// Returns an error if `client_id` is zero.
+    pub fn adopt_client_id_str(&mut self, client_id: u64) -> Result<String, String> {
+        if client_id == 0 {
+            return Err("client id cannot be zero".to_string());
+        }
+        self.client_id = client_id;
+        for summary in self.workspace.summaries() {
+            if let Some(entry) = self.workspace.get_mut(&summary.id) {
+                entry.doc.client_id = ClientId(client_id);
+            }
+        }
+        self.active_project_str()
+    }
+
+    /// Current local client id used for new ops.
+    #[must_use]
+    pub fn client_id_value(&self) -> u64 {
+        self.client_id
+    }
+
     /// Host-testable project creation + activation.
     ///
     /// # Errors
@@ -180,6 +206,9 @@ impl CanvasEngine {
             .create_project(raw_id, name)
             .map_err(|e| format!("create_project rejected: {e}"))?
             .summary();
+        if let Some(entry) = self.workspace.get_mut(&summary.id) {
+            entry.doc.client_id = ClientId(self.client_id);
+        }
         self.active_id = summary.id.clone();
         serde_json::to_string(&WasmProjectSummary::from(summary))
             .map_err(|e| format!("summary serialization failed: {e}"))
@@ -495,6 +524,23 @@ impl CanvasEngine {
         }
     }
 
+    /// Adopts a server-derived client id for future local ops (see
+    /// [`CanvasEngine::adopt_client_id_str`]).
+    ///
+    /// # Errors
+    /// Returns a JS string error if `client_id` is zero.
+    pub fn adopt_client_id(&mut self, client_id: u64) -> Result<String, JsValue> {
+        self.adopt_client_id_str(client_id)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Returns the current local client id used for new ops.
+    #[wasm_bindgen]
+    #[must_use]
+    pub fn client_id(&self) -> u64 {
+        self.client_id_value()
+    }
+
     /// Dispatches a JSON-serialized [`Command`] and returns the resulting [`Op`] as JSON.
     ///
     /// # Errors
@@ -720,6 +766,30 @@ mod tests {
 
         let hit = b.hit_test_screen_str(0.0, 0.0, 1.0, 40.0, 40.0);
         assert!(matches!(hit, Ok(ref s) if s.contains("\"seq\":1")));
+    }
+
+    #[test]
+    fn adopt_client_id_changes_future_ops_without_changing_hash() {
+        let mut engine = CanvasEngine::new(1);
+        let create_cmd = r#"{"CreateNode":{"kind":"Rectangle","x":10.0,"y":20.0,"width":100.0,"height":50.0,"z_index":1}}"#;
+        assert!(engine.dispatch_command_str(create_cmd).is_ok());
+        let hash_before = engine.state_hash_hex();
+        let nodes_before = engine.visible_nodes_str();
+
+        assert!(engine.adopt_client_id_str(0).is_err());
+        assert_eq!(engine.client_id_value(), 1);
+        assert!(engine.adopt_client_id_str(20).is_ok());
+        assert_eq!(engine.client_id_value(), 20);
+        assert_eq!(engine.state_hash_hex(), hash_before);
+        assert_eq!(engine.visible_nodes_str(), nodes_before);
+
+        let op = engine.dispatch_command_str(create_cmd);
+        assert!(matches!(op, Ok(ref s) if s.contains("\"client\":20")));
+
+        // Projects created after adoption also use the adopted id.
+        assert!(engine.create_project_str("proj-2", "Project 2").is_ok());
+        let op2 = engine.dispatch_command_str(create_cmd);
+        assert!(matches!(op2, Ok(ref s) if s.contains("\"client\":20")));
     }
 
     #[test]

@@ -513,6 +513,52 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 036 — Canvas Zoom Anchor and Idle Return
+- **Status**: Verified. `make check` passed.
+- **Goal**: Keep text and geometry under the pointer while zooming, and leave the canvas idle after leaving the grid or the browser tab.
+- **Verification Run**:
+  - `make check`
+  - Manual editor check on `http://127.0.0.1:5174/?view=editor`.
+- **What Verification Caught / Observed**:
+  - Wheel zoom changed scale without moving the camera, so the point under the cursor slid away from the text and frames.
+  - A pointer drag stayed armed after blur, a hidden tab, or a return to the grid with no button down. The grid then panned before the next click.
+- **How We Improved**:
+  - Zoom keeps the world point under the cursor fixed, and text is clipped to its own box.
+  - Leaving the canvas, the window, or the tab ends the gesture. The grid stays idle until the next pointer down.
+
+---
+
+## Entry 037 — Text Tracks Camera Zoom
+- **Status**: Verified. `make check` passed.
+- **Goal**: Make document text scale with the canvas instead of fighting the zoom.
+- **Verification Run**:
+  - `make check`
+  - `node web/tests/contract/presence_contract.mjs` renders Text + Frame at zoom `2` and `0.5`.
+  - Manual editor check at 100%, 120%, and 38%: frame name shrinks/grows with its frame, body copy wraps inside its box.
+- **What Verification Caught / Observed**:
+  - Frame names used `12 / camera.zoom`, so they stayed 12px on screen while shapes and Text nodes scaled — at 46% the label dwarfed the body copy.
+  - Text nodes drew one clipped line, so multi-line copy (599×69 @ 40px, 420×56 @ 16px) truncated instead of wrapping.
+- **How We Improved**:
+  - Frame names now use world-unit `12px` at `y - 6`, and Text wraps in world units at `fontSize * 1.2` line height. Selection handles and remote-cursor labels stay screen-constant as ephemeral overlay.
+  - Next: retrospective is overdue (`tasks_since_retro=8 >= 5`), then Sprint 7 `T017` → `T018` → `T019`.
+
+---
+
+## Entry 038 — Retrospective & Server-Derived ClientId (T017)
+- **Status**: Verified. `make check` passed.
+- **Goal**: Close Sprint 6, start Sprint 7, and stop clients inventing their own `ClientId`.
+- **Verification Run**:
+  - `make check`; `node web/tests/contract/sync_contract.mjs`; `cargo test -p canvas-wasm adopt_client_id`.
+  - Sync scenarios start Alice/Bob at local id `1` and a third bridge at `99`.
+- **What Verification Caught / Observed**:
+  - The old spoof scenario expected a `99` bridge on Bob's token to be rejected; with adoption that premise is gone, so it now proves the adopted session reaches `Saved` on a fresh project.
+  - Rebuilding the workspace to change identity would rewrite op stamps and `state_hash`; in-place `Document::client_id` adoption preserves both.
+- **How We Improved**:
+  - Retrospective: Sprint 6 done, Phase 3 active, `tasks_since_retro` reset, T026 text auto-height parked for Sprint 8.
+  - `GET /api/v1/session` returns the server identity; `CollabSyncClient.connectProject` adopts it before opening the socket. Alice adopts `10`, Bob `20`, and they converge. Next task is `T018` reconnect catch-up.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

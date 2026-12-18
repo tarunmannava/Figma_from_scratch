@@ -78,8 +78,10 @@ function createRecordingCanvasCtx() {
     fill: () => calls.push(["fill"]),
     stroke: () => calls.push(["stroke"]),
     setLineDash: (dash) => calls.push(["setLineDash", dash]),
+    rect: (...args) => calls.push(["rect", ...args]),
+    clip: () => calls.push(["clip"]),
     measureText: (text) => ({ width: text.length * 7 }),
-    fillText: (text, x, y) => calls.push(["fillText", text, x, y]),
+    fillText: (text, x, y) => calls.push(["fillText", text, x, y, ctx.font]),
   };
   return { ctx, calls };
 }
@@ -234,6 +236,50 @@ async function main() {
     assert.ok(calls.some((c) => c[0] === "setLineDash"));
     assert.ok(calls.some((c) => c[0] === "fillText" && c[1] === "editor"));
     assert.ok(calls.some((c) => c[0] === "fillText" && c[1] === "viewer"));
+
+    // Document text must track camera zoom: Text nodes wrap in world units
+    // and frame names use a world-unit font at every zoom (no 1/zoom
+    // counter-scaling), so effective on-screen size = font * zoom.
+    const zoomNodes = [
+      {
+        id: { client: 1, seq: 10 },
+        kind: "Frame",
+        name: "Screen",
+        bounds: { x: 0, y: 100, width: 200, height: 100 },
+        z_index: 1,
+      },
+      {
+        id: { client: 1, seq: 11 },
+        kind: "Text",
+        name: "Copy",
+        text: "alpha beta gamma",
+        bounds: { x: 0, y: 100, width: 35, height: 60 },
+        z_index: 2,
+        font_size: 10,
+        font_weight: 500,
+        align: "Left",
+      },
+    ];
+    for (const zoom of [2, 0.5]) {
+      const zoomRender = createRecordingCanvasCtx();
+      renderScene(zoomRender.ctx, 800, 600, { panX: 0, panY: 0, zoom }, zoomNodes, null, []);
+      assert.ok(
+        zoomRender.calls.some((c) => c[0] === "scale" && c[1] === zoom && c[2] === zoom),
+      );
+      const label = zoomRender.calls.find((c) => c[0] === "fillText" && c[1] === "Screen");
+      assert.deepEqual(label, ["fillText", "Screen", 0, 94, "600 12px sans-serif"]);
+      const lines = zoomRender.calls.filter(
+        (c) => c[0] === "fillText" && ["alpha", "beta", "gamma"].includes(c[1]),
+      );
+      assert.deepEqual(
+        lines.map((c) => [c[1], c[2], c[3], c[4]]),
+        [
+          ["alpha", 0, 100, "500 10px sans-serif"],
+          ["beta", 0, 112, "500 10px sans-serif"],
+          ["gamma", 0, 124, "500 10px sans-serif"],
+        ],
+      );
+    }
 
     // presence_leave removes only the leaving client.
     wsPair.pushMessage({

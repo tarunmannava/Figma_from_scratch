@@ -88,6 +88,12 @@ struct ProjectListResponse {
     projects: Vec<ProjectSummaryDto>,
 }
 
+#[derive(Serialize)]
+struct SessionResponse {
+    user_id: String,
+    client_id: u64,
+}
+
 #[derive(Deserialize)]
 struct CreateProjectRequest {
     id: String,
@@ -207,6 +213,7 @@ async fn cors_middleware(request: Request, next: Next) -> Response {
 fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/api/v1/session", get(session_identity))
         .route("/api/v1/projects", get(list_projects).post(create_project))
         .route("/api/v1/projects/:id", get(get_project))
         .route("/api/v1/projects/:id/snapshots", post(create_snapshot))
@@ -283,6 +290,20 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         status: "ok",
         project_count,
     })
+}
+
+/// Returns the authenticated session's server-derived identity, so clients
+/// can adopt its `ClientId` before sending any ops (`T017`).
+async fn session_identity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<SessionResponse>, ApiError> {
+    state.auth.check_origin(&headers)?;
+    let (_, identity) = state.auth.authenticate_headers(&headers)?;
+    Ok(Json(SessionResponse {
+        user_id: identity.user_id,
+        client_id: identity.client_id.0,
+    }))
 }
 
 async fn list_projects(
@@ -757,6 +778,17 @@ mod tests {
         .await;
         assert_eq!(st, 201);
 
+        // Connect identity: session returns the server-derived ClientId.
+        let (sess_st, sess_body) =
+            http_call(addr, "GET", "/api/v1/session", Some("tok-alice"), None).await;
+        assert_eq!(sess_st, 200);
+        assert!(sess_body.contains("\"client_id\":10"));
+        assert!(sess_body.contains("\"user_id\":\"alice\""));
+        let (sess_bob_st, sess_bob_body) =
+            http_call(addr, "GET", "/api/v1/session", Some("tok-bob"), None).await;
+        assert_eq!(sess_bob_st, 200);
+        assert!(sess_bob_body.contains("\"client_id\":20"));
+
         let ws_url = format!("ws://{addr}/ws/v1/projects/proj-a");
         let (Some(req_a), Some(req_b)) = (
             ws_request(&ws_url, Some("tok-alice"), Some("http://127.0.0.1:4173")),
@@ -839,6 +871,8 @@ mod tests {
         // Unauthenticated REST -> 401
         let (st_unauth, _) = http_call(addr, "GET", "/api/v1/projects", None, None).await;
         assert_eq!(st_unauth, 401);
+        let (st_sess_unauth, _) = http_call(addr, "GET", "/api/v1/session", None, None).await;
+        assert_eq!(st_sess_unauth, 401);
 
         // Unauthenticated WS -> handshake rejected
         if let Some(req) = ws_request(&format!("ws://{addr}/ws/v1/projects/proj-a"), None, None) {

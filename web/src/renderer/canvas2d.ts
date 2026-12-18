@@ -71,14 +71,23 @@ export function renderScene(
     } else if (node.kind === "Text") {
       const fontSize = node.font_size > 0 ? node.font_size : 16;
       const weight = node.font_weight || 500;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
       ctx.font = `${weight} ${fontSize}px sans-serif`;
       ctx.fillStyle = fill;
       ctx.textAlign = node.align === "Center" ? "center" : "left";
       ctx.textBaseline = "top";
+      // Wrap in world units (measured under the same font the glyphs use),
+      // so the laid-out text tracks its box at every camera zoom.
       const textX = node.align === "Center" ? x + w / 2 : x;
-      ctx.fillText(node.text || "Text", textX, y);
-      ctx.textAlign = "left";
-      ctx.textBaseline = "alphabetic";
+      const lineHeight = fontSize * 1.2;
+      const lines = wrapText(ctx, node.text || "Text", w);
+      for (const [index, line] of lines.entries()) {
+        ctx.fillText(line, textX, y + index * lineHeight);
+      }
+      ctx.restore();
     } else if ((node.radius || 0) <= 0) {
       ctx.fillRect(x, y, w, h);
       ctx.strokeRect(x, y, w, h);
@@ -89,11 +98,14 @@ export function renderScene(
     }
 
     if (node.kind === "Frame") {
+      // Frame names are document content, not screen chrome: keep them in
+      // world units so they scale with the frame under camera zoom, like
+      // Text nodes. (Selection handles / remote cursors below stay
+      // screen-constant on purpose — they are ephemeral UI overlay.)
       const label = node.name || "Screen";
-      const fontSize = 12 / camera.zoom;
-      ctx.font = `600 ${fontSize}px sans-serif`;
+      ctx.font = `600 12px sans-serif`;
       ctx.fillStyle = "#d1d5db";
-      ctx.fillText(label, x, y - 6 / camera.zoom);
+      ctx.fillText(label, x, y - 6);
     }
 
     if (isSelected) {
@@ -123,6 +135,35 @@ export function renderScene(
   drawRemotePresence(ctx, camera, nodes, remoteCursors);
 
   ctx.restore();
+}
+
+function wrapText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string[] {
+  const words = text.split(/\s+/).filter((word) => word.length > 0);
+  if (words.length === 0) {
+    return ["Text"];
+  }
+  if (!(maxWidth > 0)) {
+    return [words.join(" ")];
+  }
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words) {
+    const candidate = line.length > 0 ? `${line} ${word}` : word;
+    if (line.length === 0 || ctx.measureText(candidate).width <= maxWidth) {
+      line = candidate;
+    } else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line.length > 0) {
+    lines.push(line);
+  }
+  return lines.length > 0 ? lines : ["Text"];
 }
 
 function traceRoundRect(

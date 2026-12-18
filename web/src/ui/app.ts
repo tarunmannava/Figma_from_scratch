@@ -125,6 +125,8 @@ export function mountCanvasApp(
 
   const redraw = (): void => {
     const rect = dom.canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const snap = bridge.snapshot();
     const pid = snap.activeProject.id;
     const camera = getCamera(pid);
@@ -635,6 +637,28 @@ export function mountCanvasApp(
       bridge.commitTransaction();
     }
     drag = { mode: "idle" };
+    dom.canvas.classList?.remove("is-panning");
+  };
+
+  const releaseCanvas = (): void => {
+    if (drag.mode === "idle") {
+      dom.canvas.classList?.remove("is-panning");
+      return;
+    }
+    finishDrag();
+    redraw();
+  };
+
+  const capturePointer = (e: PointerEvent): void => {
+    dom.canvas.classList?.add("is-panning");
+    if (typeof dom.canvas.setPointerCapture !== "function" || typeof e.pointerId !== "number") {
+      return;
+    }
+    try {
+      dom.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic events have no real pointer to capture */
+    }
   };
 
   dom.undoButton.addEventListener("click", () => {
@@ -645,7 +669,12 @@ export function mountCanvasApp(
   });
 
   dom.canvas.addEventListener("pointerdown", (e) => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused !== dom.canvas && typeof focused.blur === "function") {
+      focused.blur();
+    }
     finishDrag();
+    capturePointer(e);
     const rect = dom.canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -733,6 +762,10 @@ export function mountCanvasApp(
 
   window.addEventListener("pointermove", (e) => {
     if (drag.mode === "idle") return;
+    if (typeof e.buttons === "number" && e.buttons === 0) {
+      releaseCanvas();
+      return;
+    }
     const pid = bridge.snapshot().activeProject.id;
     const camera = getCamera(pid);
 
@@ -787,6 +820,25 @@ export function mountCanvasApp(
 
   window.addEventListener("pointerup", finishDrag);
   window.addEventListener("pointercancel", finishDrag);
+  dom.canvas.addEventListener("lostpointercapture", (e) => {
+    if (typeof e.buttons === "number" && e.buttons !== 0) {
+      return;
+    }
+    releaseCanvas();
+  });
+  dom.canvas.addEventListener("pointerenter", (e) => {
+    if (typeof e.buttons === "number" && e.buttons === 0) {
+      releaseCanvas();
+    }
+  });
+  window.addEventListener("blur", releaseCanvas);
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        releaseCanvas();
+      }
+    });
+  }
 
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
@@ -813,10 +865,23 @@ export function mountCanvasApp(
     "wheel",
     (e) => {
       e.preventDefault();
+      const rect = dom.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
       const pid = bridge.snapshot().activeProject.id;
       const camera = getCamera(pid);
-      const factor = e.deltaY < 0 ? 1.08 : 0.92;
-      camera.zoom = Math.min(64, Math.max(0.02, camera.zoom * factor));
+      const before = bridge.screenToWorld(camera, sx, sy);
+      const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+      const delta = e.deltaY * line;
+      const factor = Math.exp(-delta * 0.0015);
+      const next = Math.min(64, Math.max(0.02, camera.zoom * factor));
+      if (next === camera.zoom) {
+        return;
+      }
+      camera.zoom = next;
+      const after = bridge.screenToWorld(camera, sx, sy);
+      camera.panX += before.x - after.x;
+      camera.panY += before.y - after.y;
       redraw();
     },
     { passive: false },

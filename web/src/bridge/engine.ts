@@ -38,6 +38,18 @@ export class CanvasBridge {
     this.syncHooks = hooks;
   }
 
+  /** Adopts a server-derived ClientId for all future local ops. */
+  public adoptClientId(clientId: number): void {
+    if (!Number.isSafeInteger(clientId) || clientId <= 0) {
+      throw new Error(`Invalid client id: ${clientId}`);
+    }
+    this.engine.adopt_client_id(BigInt(clientId));
+  }
+
+  public getClientId(): number {
+    return Number(this.engine.client_id());
+  }
+
   public dispatch(command: Command): { opJson: string; snapshot: EngineSnapshot } {
     const opJson = this.engine.dispatch_command_json(JSON.stringify(command));
     if (this.syncHooks) {

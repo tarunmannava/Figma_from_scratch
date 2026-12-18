@@ -450,6 +450,6 @@ body {
   display: none;
 }
 
-#viewport:active {
+#viewport.is-panning {
   cursor: grabbing;
 }

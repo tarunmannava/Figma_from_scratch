@@ -251,6 +251,13 @@ function startCollabTestServer() {
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const rawBody = Buffer.concat(chunks).toString("utf8");
+      if (req.method === "GET" && urlPath === "/api/v1/session") {
+        jsonResp(res, 200, {
+          user_id: auth.session.userId,
+          client_id: auth.session.clientId,
+        });
+        return;
+      }
       if (req.method === "GET" && urlPath === "/api/v1/projects") {
         const all = JSON.parse(serverEngine.list_projects_json());
         const visible = all.filter((p) => auth.session.roles.has(p.id));

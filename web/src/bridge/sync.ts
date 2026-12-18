@@ -60,6 +60,11 @@ export interface WsPresenceMessage extends CollaboratorPresence {
   kind: "presence";
 }
 
+interface SessionIdentityResponse {
+  user_id?: unknown;
+  client_id?: unknown;
+}
+
 export interface WsPresenceLeaveMessage {
   kind: "presence_leave";
   project_id: string;
@@ -94,6 +99,8 @@ export class CollabSyncClient {
   private readonly projects = new Map<string, ProjectSyncState>();
   private readonly listeners = new Set<SyncUpdateListener>();
   private readonly encoder = new TextEncoder();
+  private sessionClientId: number | null = null;
+  private sessionAttempt: Promise<void> | null = null;
 
   public constructor(bridge: CanvasBridge, options: CollabSyncOptions) {
     if (options.token.trim().length === 0) {
@@ -283,8 +290,47 @@ export class CollabSyncClient {
     return detail;
   }
 
+  /** Server-derived ClientId adopted for this session, if the server offered one. */
+  public getSessionClientId(): number | null {
+    return this.sessionClientId;
+  }
+
+  /**
+   * Fetches the authenticated session identity once and adopts its
+   * server-derived ClientId before any op is sent. Servers without a
+   * session endpoint keep the bridge's local id.
+   */
+  private ensureSessionIdentity(): Promise<void> {
+    if (this.sessionClientId !== null) {
+      return Promise.resolve();
+    }
+    if (this.sessionAttempt) {
+      return this.sessionAttempt;
+    }
+    this.sessionAttempt = (async () => {
+      try {
+        const data = await this.requestJson<SessionIdentityResponse>("/api/v1/session");
+        if (
+          typeof data.client_id === "number" &&
+          Number.isSafeInteger(data.client_id) &&
+          data.client_id > 0
+        ) {
+          this.bridge.adoptClientId(data.client_id);
+          this.sessionClientId = data.client_id;
+        }
+      } catch {
+        // Legacy/mock servers without /api/v1/session keep the local id.
+      }
+    })();
+    return this.sessionAttempt;
+  }
+
   public connectProject(projectId: string): Promise<void> {
     assertValidProjectId(projectId);
+    return this.ensureSessionIdentity().then(() => this.openProjectSocket(projectId));
+  }
+
+  private openProjectSocket(projectId: string): Promise<void> {
     const state = this.ensureProjectState(projectId);
     if (
       state.socket &&

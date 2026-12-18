@@ -80,8 +80,10 @@ export async function runSyncScenarios(ctx: SyncScenarioContext): Promise<void> 
   await assertRejects(() => syncUnauth.listProjects(), "invalid token must fail /api/v1/projects");
   syncUnauth.dispose();
 
-  // 2. Alice creates proj-a and proj-b, populates proj-b, and keeps it isolated
-  const bridgeAlice = CanvasBridge.createWithSyncWasm(10);
+  // 2. Alice creates proj-a and proj-b, populates proj-b, and keeps it isolated.
+  // She starts with the wrong local id (1): connect must adopt the
+  // server-derived ClientId (10) before any op is sent (T017).
+  const bridgeAlice = CanvasBridge.createWithSyncWasm(1);
   const syncAlice = new CollabSyncClient(bridgeAlice, {
     baseUrl,
     token: tokenAlice,
@@ -90,6 +92,8 @@ export async function runSyncScenarios(ctx: SyncScenarioContext): Promise<void> 
 
   const projA = await syncAlice.createProject("proj-a", "Alpha");
   assertEqual(projA.id, "proj-a");
+  assertEqual(bridgeAlice.getClientId(), 10, "Alice adopts server ClientId 10 on connect");
+  assertEqual(syncAlice.getSessionClientId(), 10);
   assertEqual(bridgeAlice.projectSaveStatus("proj-a"), "Saved");
 
   const projB = await syncAlice.createProject("proj-b", "Beta");
@@ -114,8 +118,9 @@ export async function runSyncScenarios(ctx: SyncScenarioContext): Promise<void> 
   const projBHashBaseline = bridgeAlice.projectStateHash("proj-b");
   assertTrue(projBHashBaseline !== null && projBHashBaseline.length === 16);
 
-  // 3. Bob (Editor on proj-a only) cannot access proj-b over REST or WS
-  const bridgeBob = CanvasBridge.createWithSyncWasm(20);
+  // 3. Bob (Editor on proj-a only) cannot access proj-b over REST or WS.
+  // Bob also starts at 1 and must adopt his server ClientId (20), not 1.
+  const bridgeBob = CanvasBridge.createWithSyncWasm(1);
   const syncBob = new CollabSyncClient(bridgeBob, {
     baseUrl,
     token: tokenBob,
@@ -138,6 +143,8 @@ export async function runSyncScenarios(ctx: SyncScenarioContext): Promise<void> 
 
   // 4. Bob loads proj-a and both clients converge via /ws/v1/projects/proj-a
   await syncBob.loadProject("proj-a");
+  assertEqual(bridgeBob.getClientId(), 20, "Bob adopts server ClientId 20 on connect");
+  assertEqual(syncBob.getSessionClientId(), 20);
   bridgeAlice.selectProject("proj-a");
 
   bridgeAlice.dispatch({
@@ -279,14 +286,25 @@ export async function runSyncScenarios(ctx: SyncScenarioContext): Promise<void> 
     syncViewer.getLastError("proj-a")?.includes("viewer_read_only") ?? false,
     "Viewer error must specify viewer_read_only",
   );
+  assertEqual(
+    bridgeAlice.projectStateHash("proj-a"),
+    hashBeforeAdversarial,
+    "Adversarial viewer attempt must not mutate project hash",
+  );
 
+  // 8. A bridge created with a foreign id (99) cannot spoof anymore: connect
+  // adopts Bob's server ClientId (20) before ops, so a node created on a
+  // fresh project is accepted (not client_id_spoofed) and reaches Saved.
+  // (Two-client convergence with server-assigned ids is proven in step 4,
+  // where Alice and Bob both start at 1 and adopt 10 / 20.)
   const bridgeSpoof = CanvasBridge.createWithSyncWasm(99);
   const syncSpoof = new CollabSyncClient(bridgeSpoof, {
     baseUrl,
     token: tokenBob,
     webSocketFactory,
   });
-  await syncSpoof.loadProject("proj-a");
+  await syncSpoof.createProject("proj-c", "Gamma");
+  assertEqual(bridgeSpoof.getClientId(), 20, "Foreign id 99 adopts server ClientId 20");
   bridgeSpoof.dispatch({
     CreateNode: {
       kind: "Rectangle",
@@ -299,18 +317,8 @@ export async function runSyncScenarios(ctx: SyncScenarioContext): Promise<void> 
   });
   await waitForCondition(
     [syncSpoof],
-    () => bridgeSpoof.projectSaveStatus("proj-a") === "SaveError",
-    "Spoofed ClientId rejected with SaveError",
-  );
-  assertTrue(
-    syncSpoof.getLastError("proj-a")?.includes("client_id_spoofed") ?? false,
-    "Spoof error must specify client_id_spoofed",
-  );
-
-  assertEqual(
-    bridgeAlice.projectStateHash("proj-a"),
-    hashBeforeAdversarial,
-    "Adversarial viewer/spoof attempts must not mutate project hash",
+    () => bridgeSpoof.projectSaveStatus("proj-c") === "Saved",
+    "Adopted session creates a node and reaches Saved",
   );
   assertEqual(
     bridgeAlice.projectStateHash("proj-b"),
