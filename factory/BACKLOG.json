@@ -1,87 +1,68 @@
 {
   "version": 1,
-  "active_sprint": "Sprint 7 — Client Identity, Reconnect Catch-Up & Snapshot Compaction",
+  "active_sprint": "Sprint 8 — Close the Catch-Up Seam, Text & Zoom Fidelity",
   "max_critic_retries": 3,
-  "tasks_since_retro": 3,
+  "tasks_since_retro": 0,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
-      "id": "T017",
+      "id": "T027",
       "feature_id": "F2.1",
-      "title": "Adopt the server-derived ClientId before sending ops",
-      "status": "done",
+      "title": "Snapshot-aware catch-up after compaction",
+      "status": "todo",
       "retry_count": 0,
       "files_scope": [
         "crates/collab-server/src/main.rs",
+        "crates/collab-server/src/store.rs",
         "crates/canvas-wasm/src/lib.rs",
         "web/src/bridge/engine.ts",
         "web/src/bridge/sync.ts",
-        "web/src/main.ts",
         "web/tests/contract/sync_contract.mjs"
       ],
       "acceptance_criteria": [
-        "Connect returns the session ClientId and the local engine uses that id for new ops",
-        "A session whose ClientId is not 1 can create a node and reach Saved",
-        "sync_contract proves two clients with server-assigned ids converge"
+        "After the server compacts, a reconnecting client that missed pre-snapshot ops still reaches the server state_hash",
+        "Visible SaveStatus returns to Saved after compacted catch-up when no local edits remain",
+        "sync_contract proves compacted catch-up converges and the server op log stays pruned"
       ]
     },
     {
-      "id": "T018",
-      "feature_id": "F2.1",
-      "title": "Reconnect catch-up applies missed remote ops",
-      "status": "done",
+      "id": "T026",
+      "feature_id": "F3.1",
+      "title": "Wrapped text drives node height in stack/row layout",
+      "status": "todo",
       "retry_count": 0,
       "files_scope": [
-        "crates/collab-server/src/main.rs",
-        "crates/collab-server/src/store.rs",
-        "web/src/bridge/sync.ts",
+        "crates/canvas-core/src/scene.rs",
+        "web/src/renderer/canvas2d.ts",
         "web/src/ui/app.ts",
-        "web/tests/contract/sync_contract.mjs",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
-        "After a disconnect, reconnect loads ops the client missed and state_hash matches the server",
-        "Visible SaveStatus returns to Saved after catch-up when no local edits remain",
-        "Bombadil still sees Connect controls with offsetWidth > 0 and SaveStatus stays valid"
+        "A wrapped Text node grows its box so visible text does not overlap the next stacked sibling",
+        "Bombadil composeScreenGesture sees the visible wrapped text inside its frame"
       ]
     },
     {
-      "id": "T019",
-      "feature_id": "F2.1",
-      "title": "Compact project ops into a durable snapshot",
-      "status": "done",
+      "id": "T028",
+      "feature_id": "F0.5",
+      "title": "Zoom-to-fit and 100% reset are visible controls",
+      "status": "todo",
       "retry_count": 0,
       "files_scope": [
-        "crates/collab-server/src/main.rs",
-        "crates/collab-server/src/store.rs",
-        "crates/collab-server/migrations/0001_init.sql"
+        "web/index.html",
+        "web/src/ui/app.ts",
+        "web/src/ui/workbench.css",
+        "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
-        "A snapshot stores the current state_hash and later reopen replay matches that hash",
-        "Compaction does not drop ops newer than the snapshot",
-        "cargo test -p collab-server covers close and reopen after compaction"
+        "Visible Fit and 100% buttons render with offsetWidth > 0 next to the zoom readout",
+        "Fit frames all canvas nodes in the viewport and 100% restores the zoom readout to 100%",
+        "Bombadil sees the visible Fit and 100% controls with offsetWidth > 0"
       ]
     }
   ],
   "next_sprint": {
-    "name": "Sprint 8 — Text Auto-Height & Zoom-to-Fit (candidates, detail at next retrospective)",
-    "tasks": [
-      {
-        "id": "T026",
-        "feature_id": "F3.1",
-        "title": "Wrapped text drives node height in stack/row layout",
-        "status": "todo",
-        "retry_count": 0,
-        "files_scope": [
-          "crates/canvas-core/src/scene.rs",
-          "web/src/renderer/canvas2d.ts",
-          "web/src/ui/app.ts"
-        ],
-        "acceptance_criteria": [
-          "A wrapped Text node grows its box so visible text does not overlap the next stacked sibling",
-          "Bombadil composeScreenGesture sees the visible wrapped text inside its frame"
-        ]
-      }
-    ]
+    "name": "Sprint 9 — Phase 4: Vector Paths, Renderer Batching & Release Fuzzing (candidates, detail at next retrospective)",
+    "tasks": []
   }
 }

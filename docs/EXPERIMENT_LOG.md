@@ -591,6 +591,21 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 041 — Sprint 7 Retrospective
+- **Status**: Verified. `make check` passed.
+- **Goal**: Close Sprint 7, challenge its assumptions, and scope Sprint 8.
+- **Verification Run**:
+  - `make check`; review of `factory/reports/latest.md` (PASS) and Entries 036–040.
+  - Sprint 7 shipped T017, T018, T019 in one commit each with `retry_count: 0` for every task.
+- **What Verification Caught / Observed**:
+  - Gate catches were small but diagnostic: `cargo fmt` (T018), Clippy `too_many_lines` (T019), and a spoof test whose premise T017 itself invalidated. When an invariant tightens, tests encoding the old assumption break first.
+  - Assumptions that proved wrong: clients may choose their own identity; reconnect only needs to flush local ops; a complete op log always exists (compaction broke that one deliberately); stored text state equals rendered text.
+- **How We Improved**:
+  - No `VISION.md` invariant changes. Phase 3 stays Active until its last seam closes; Phase 4 stays deferred behind correctness and fidelity work.
+  - Sprint 8 scoped in order: `T027` snapshot-aware catch-up after compaction, `T026` wrapped text driving node height, `T028` visible zoom-to-fit and 100% controls. `tasks_since_retro` reset to 0.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>
