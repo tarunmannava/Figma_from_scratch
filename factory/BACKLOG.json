@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 8 — Close the Catch-Up Seam, Text & Zoom Fidelity",
   "max_critic_retries": 3,
-  "tasks_since_retro": 2,
+  "tasks_since_retro": 3,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -46,7 +46,7 @@
       "id": "T028",
       "feature_id": "F0.5",
       "title": "Zoom-to-fit and 100% reset are visible controls",
-      "status": "todo",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
         "web/index.html",

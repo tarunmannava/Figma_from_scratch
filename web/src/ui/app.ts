@@ -84,6 +84,8 @@ export function mountCanvasApp(
   const backHubButton = lookup("btn-back-hub");
   const frameButton = lookup("btn-frame");
   const textButton = lookup("btn-text");
+  const zoomFitButton = lookup("btn-zoom-fit");
+  const zoom100Button = lookup("btn-zoom-100");
   const editorNewProjectButton = lookup("btn-new-project");
   const collabUrlInput = lookup("collab-server-url");
   const collabTokenInput = lookup("collab-token");
@@ -860,6 +862,56 @@ export function mountCanvasApp(
       applyRedo();
     }
   });
+
+  if (zoomFitButton instanceof HTMLButtonElement) {
+    zoomFitButton.addEventListener("click", () => {
+      const snap = bridge.snapshot();
+      const pid = snap.activeProject.id;
+      const camera = getCamera(pid);
+      const rect = dom.canvas.getBoundingClientRect();
+      if (snap.nodes.length === 0 || rect.width <= 0 || rect.height <= 0) {
+        camera.zoom = 1;
+        camera.panX = -80;
+        camera.panY = -80;
+        redraw();
+        return;
+      }
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      for (const node of snap.nodes) {
+        minX = Math.min(minX, node.bounds.x);
+        minY = Math.min(minY, node.bounds.y);
+        maxX = Math.max(maxX, node.bounds.x + node.bounds.width);
+        maxY = Math.max(maxY, node.bounds.y + node.bounds.height);
+      }
+      const boundsW = Math.max(1, maxX - minX);
+      const boundsH = Math.max(1, maxY - minY);
+      const margin = 40;
+      const fitZoom = Math.min(
+        (rect.width - margin * 2) / boundsW,
+        (rect.height - margin * 2) / boundsH,
+      );
+      camera.zoom = Math.min(64, Math.max(0.02, fitZoom));
+      camera.panX = minX - (rect.width / camera.zoom - boundsW) / 2;
+      camera.panY = minY - (rect.height / camera.zoom - boundsH) / 2;
+      redraw();
+    });
+  }
+
+  if (zoom100Button instanceof HTMLButtonElement) {
+    zoom100Button.addEventListener("click", () => {
+      const pid = bridge.snapshot().activeProject.id;
+      const camera = getCamera(pid);
+      const rect = dom.canvas.getBoundingClientRect();
+      const center = bridge.screenToWorld(camera, rect.width / 2, rect.height / 2);
+      camera.zoom = 1;
+      camera.panX = center.x - rect.width / 2;
+      camera.panY = center.y - rect.height / 2;
+      redraw();
+    });
+  }
 
   dom.canvas.addEventListener(
     "wheel",

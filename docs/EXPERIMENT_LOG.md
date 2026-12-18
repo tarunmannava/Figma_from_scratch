@@ -634,6 +634,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 044 — Zoom-to-Fit & 100% Controls (T028, outer loop)
+- **Status**: Verified. `make check` passed. Sprint 8 complete.
+- **Goal**: Give zoom visible controls instead of wheel-only discovery.
+- **Verification Run**:
+  - `make check` (Bombadil `zoomControlsGesture` + visible-control list).
+  - Live editor: clicking Fit set the readout to 96% for the 1440×900 Screen; clicking 100% restored `100%`.
+- **What Verification Caught / Observed**:
+  - Zoom was wheel-only with a readout but no controls, so fit/reset were undiscoverable.
+- **How We Improved**:
+  - Visible `Fit` and `100%` buttons beside `#zoom-readout`: Fit centers the union of all node bounds with a 40px margin (clamped to camera limits, empty canvas resets to 100%), and 100% keeps the viewport centre fixed while restoring zoom 1.
+  - Outer loop ends at the Sprint 8 human checkpoint. Phase 3's last seam (T027) is closed, so the next retrospective can mark it Done and scope Phase 4.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

@@ -145,6 +145,35 @@ const undoRedoGesture = registerCustomAction("undoRedoGesture", async (document,
   redoBtn.click();
 });
 
+const zoomControlsGesture = registerCustomAction("zoomControlsGesture", async (document) => {
+  const hub = document.getElementById("projects-hub");
+  const openBtn = document.getElementById("btn-open-project");
+  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+  }
+  const fitBtn = document.getElementById("btn-zoom-fit");
+  const resetBtn = document.getElementById("btn-zoom-100");
+  const readout = document.getElementById("zoom-readout");
+  if (
+    !(fitBtn instanceof HTMLElement) ||
+    !(resetBtn instanceof HTMLElement) ||
+    !(readout instanceof HTMLElement)
+  ) {
+    return;
+  }
+  if (fitBtn.offsetWidth <= 0 || resetBtn.offsetWidth <= 0 || readout.offsetWidth <= 0) {
+    throw new Error("Zoom Fit/100% controls and readout must be visible");
+  }
+  fitBtn.click();
+  if (!/^\d+%$/.test(readout.textContent ?? "")) {
+    throw new Error(`Fit must leave a valid zoom readout, got '${readout.textContent}'`);
+  }
+  resetBtn.click();
+  if ((readout.textContent ?? "") !== "100%") {
+    throw new Error(`100% control must restore the zoom readout, got '${readout.textContent}'`);
+  }
+});
+
 const collabConnectProbe = registerCustomAction("collabConnectProbe", async (document) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
@@ -500,6 +529,7 @@ export const actions = weighted([
   [2, fillStrokeGesture()],
   [2, composeScreenGesture()],
   [1, collabConnectProbe()],
+  [1, zoomControlsGesture()],
   [4, reloadPersistence()],
   [4, showRemoteCursor()],
 ]);
@@ -516,6 +546,8 @@ const VISIBLE_CONTROL_IDS = [
   "inspector-panel",
   "inspector-content",
   "zoom-readout",
+  "btn-zoom-fit",
+  "btn-zoom-100",
   "status",
   "btn-undo",
   "btn-redo",
