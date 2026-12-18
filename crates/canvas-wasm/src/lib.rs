@@ -51,12 +51,18 @@ struct SnapshotInstallDto {
     applied_ops: Vec<OpId>,
 }
 
+fn default_next_seq() -> u64 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProjectSnapshotDto {
     id: String,
     name: String,
     save_status: SaveStatus,
     nodes: Vec<VisibleNode>,
+    #[serde(default = "default_next_seq")]
+    next_seq: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,6 +202,7 @@ impl CanvasEngine {
         for summary in self.workspace.summaries() {
             if let Some(entry) = self.workspace.get_mut(&summary.id) {
                 entry.doc.client_id = ClientId(client_id);
+                entry.doc.sync_next_seq();
             }
         }
         self.active_project_str()
@@ -240,9 +247,10 @@ impl CanvasEngine {
             .get_mut(&project_id)
             .ok_or_else(|| "snapshot project missing".to_string())?;
         entry.doc.clock = payload.clock;
-        entry.doc.next_seq = payload.next_seq;
+        entry.doc.next_seq = entry.doc.next_seq.max(payload.next_seq);
         entry.doc.scene.nodes = payload.nodes.into_iter().map(|rec| (rec.id, rec)).collect();
         entry.doc.applied_ops = payload.applied_ops.into_iter().collect();
+        entry.doc.sync_next_seq();
         Ok(format!("{:016x}", entry.doc.state_hash()))
     }
 
@@ -373,6 +381,7 @@ impl CanvasEngine {
                 name: summary.name,
                 save_status: summary.save_status,
                 nodes: entry.doc.scene.stored_visible_nodes(),
+                next_seq: entry.doc.next_seq,
             });
         }
         let snapshot = WorkspaceSnapshotDto {
@@ -448,6 +457,10 @@ impl CanvasEngine {
                     .map_err(|e| format!("restore reparent failed: {e}"))?;
             }
             if let Some(entry) = workspace.get_mut(&project_id) {
+                entry.doc.sync_next_seq();
+                if entry.doc.next_seq < project.next_seq {
+                    entry.doc.next_seq = project.next_seq;
+                }
                 if project.save_status == SaveStatus::Saved {
                     let hash = entry.doc.state_hash();
                     entry.ack_persisted(hash);
@@ -973,5 +986,161 @@ mod tests {
         assert!(restored.delete_project_str("proj-2").is_ok());
         let list = restored.list_projects_str();
         assert!(matches!(list, Ok(ref s) if s.contains("proj-1") && !s.contains("proj-2")));
+    }
+
+    #[test]
+    fn create_after_restore_snapshot_or_adopt_keeps_existing_nodes() {
+        let rect_cmd = r#"{"CreateNode":{"kind":"Rectangle","x":12.0,"y":18.0,"width":70.0,"height":40.0,"z_index":1}}"#;
+        let frame_cmd = r#"{"CreateNode":{"kind":"Frame","x":0.0,"y":0.0,"width":1440.0,"height":900.0,"z_index":2}}"#;
+        let text_cmd = r#"{"CreateNode":{"kind":"Text","x":30.0,"y":40.0,"width":180.0,"height":36.0,"z_index":3}}"#;
+
+        // 1. restore_workspace_str
+        let mut src = CanvasEngine::new(1);
+        assert!(src.dispatch_command_str(rect_cmd).is_ok());
+        assert!(src.dispatch_command_str(frame_cmd).is_ok());
+        let Ok(workspace_json) = src.export_workspace_str() else {
+            return;
+        };
+        let mut restored = CanvasEngine::new(1);
+        assert!(restored.restore_workspace_str(&workspace_json).is_ok());
+        assert!(restored.dispatch_command_str(text_cmd).is_ok());
+        let Ok(nodes_json) = restored.visible_nodes_str() else {
+            return;
+        };
+        let Ok(nodes) = serde_json::from_str::<Vec<VisibleNode>>(&nodes_json) else {
+            return;
+        };
+        assert_eq!(nodes.len(), 3);
+        assert!(nodes.iter().any(|n| n.id.client.0 == 1
+            && n.id.seq == 1
+            && n.kind == canvas_core::NodeKind::Rectangle
+            && (n.bounds.x - 12.0).abs() < f64::EPSILON));
+        assert!(nodes.iter().any(|n| n.id.client.0 == 1
+            && n.id.seq == 2
+            && n.kind == canvas_core::NodeKind::Frame
+            && n.name == "Screen"));
+        assert!(nodes
+            .iter()
+            .any(|n| n.id.client.0 == 1 && n.id.seq > 2 && n.kind == canvas_core::NodeKind::Text));
+
+        // 2. install_snapshot_str (server snapshot has next_seq == 1)
+        let mut alice = CanvasEngine::new(1);
+        let Ok(op1) = alice.dispatch_command_str(rect_cmd) else {
+            return;
+        };
+        let mut server_like = CanvasEngine::new(99);
+        assert_eq!(server_like.apply_remote_op_str(&op1), Ok(true));
+        let Ok(snap_json) = server_like.export_snapshot_str() else {
+            return;
+        };
+        let mut rejoined = CanvasEngine::new(1);
+        assert!(rejoined.install_snapshot_str(&snap_json).is_ok());
+        assert!(rejoined.dispatch_command_str(text_cmd).is_ok());
+        let Ok(snap_nodes_json) = rejoined.visible_nodes_str() else {
+            return;
+        };
+        let Ok(snap_nodes) = serde_json::from_str::<Vec<VisibleNode>>(&snap_nodes_json) else {
+            return;
+        };
+        assert_eq!(snap_nodes.len(), 2);
+        assert!(snap_nodes.iter().any(|n| n.id.client.0 == 1
+            && n.id.seq == 1
+            && n.kind == canvas_core::NodeKind::Rectangle
+            && (n.bounds.x - 12.0).abs() < f64::EPSILON));
+        assert!(snap_nodes
+            .iter()
+            .any(|n| n.id.client.0 == 1 && n.id.seq > 1 && n.kind == canvas_core::NodeKind::Text));
+
+        // 3. adopt_client_id_str (adopting a client id that already has nodes in the doc)
+        let mut prev_session = CanvasEngine::new(5);
+        let Ok(p_op1) = prev_session.dispatch_command_str(rect_cmd) else {
+            return;
+        };
+        let Ok(p_op2) = prev_session.dispatch_command_str(frame_cmd) else {
+            return;
+        };
+        let mut adopter = CanvasEngine::new(2);
+        assert_eq!(adopter.apply_remote_op_str(&p_op1), Ok(true));
+        assert_eq!(adopter.apply_remote_op_str(&p_op2), Ok(true));
+        assert!(adopter.adopt_client_id_str(5).is_ok());
+        assert!(adopter.dispatch_command_str(text_cmd).is_ok());
+        let Ok(adopt_nodes_json) = adopter.visible_nodes_str() else {
+            return;
+        };
+        let Ok(adopt_nodes) = serde_json::from_str::<Vec<VisibleNode>>(&adopt_nodes_json) else {
+            return;
+        };
+        assert_eq!(adopt_nodes.len(), 3);
+        assert!(adopt_nodes.iter().any(|n| n.id.client.0 == 5
+            && n.id.seq == 1
+            && n.kind == canvas_core::NodeKind::Rectangle
+            && (n.bounds.x - 12.0).abs() < f64::EPSILON));
+        assert!(adopt_nodes.iter().any(|n| n.id.client.0 == 5
+            && n.id.seq == 2
+            && n.kind == canvas_core::NodeKind::Frame));
+        assert!(adopt_nodes
+            .iter()
+            .any(|n| n.id.client.0 == 5 && n.id.seq > 2 && n.kind == canvas_core::NodeKind::Text));
+    }
+
+    #[test]
+    fn deleted_id_not_reused_after_reload() {
+        let rect_cmd = r#"{"CreateNode":{"kind":"Rectangle","x":10.0,"y":20.0,"width":80.0,"height":50.0,"z_index":1}}"#;
+        let rect_cmd_2 = r#"{"CreateNode":{"kind":"Rectangle","x":100.0,"y":20.0,"width":80.0,"height":50.0,"z_index":2}}"#;
+        let rect_cmd_3 = r#"{"CreateNode":{"kind":"Rectangle","x":200.0,"y":20.0,"width":80.0,"height":50.0,"z_index":3}}"#;
+
+        let mut engine = CanvasEngine::new(1);
+        assert!(engine.dispatch_command_str(rect_cmd).is_ok());
+        assert!(engine.dispatch_command_str(rect_cmd_2).is_ok());
+        assert!(engine
+            .dispatch_command_str(r#"{"DeleteNode":{"id":{"client":1,"seq":2}}}"#)
+            .is_ok());
+
+        let Ok(ws) = engine.export_workspace_str() else {
+            return;
+        };
+
+        let mut restored = CanvasEngine::new(1);
+        assert!(restored.restore_workspace_str(&ws).is_ok());
+        let Ok(created_op_json) = restored.dispatch_command_str(rect_cmd_3) else {
+            return;
+        };
+        let Ok(created_op) = serde_json::from_str::<Op>(&created_op_json) else {
+            return;
+        };
+        let OpPayload::CreateNode { id: new_id, .. } = created_op.payload else {
+            assert_eq!("CreateNode", "unexpected payload");
+            return;
+        };
+        assert_eq!(new_id.client.0, 1);
+        assert_eq!(new_id.seq, 3);
+
+        let Ok(nodes_json) = restored.visible_nodes_str() else {
+            return;
+        };
+        let Ok(nodes) = serde_json::from_str::<Vec<VisibleNode>>(&nodes_json) else {
+            return;
+        };
+        assert_eq!(nodes.len(), 2);
+        assert!(nodes.iter().any(|n| n.id.client.0 == 1 && n.id.seq == 1));
+        assert!(nodes.iter().any(|n| n.id.client.0 == 1 && n.id.seq == 3));
+
+        // Backward compatibility: older workspace saves without `next_seq` still restore cleanly.
+        let legacy_json = ws.replace(",\"next_seq\":3", "");
+        assert!(!legacy_json.contains("\"next_seq\""));
+        let mut legacy = CanvasEngine::new(1);
+        assert!(legacy.restore_workspace_str(&legacy_json).is_ok());
+        let Ok(legacy_op_json) = legacy.dispatch_command_str(rect_cmd_3) else {
+            return;
+        };
+        let Ok(legacy_op) = serde_json::from_str::<Op>(&legacy_op_json) else {
+            return;
+        };
+        let OpPayload::CreateNode { id: legacy_id, .. } = legacy_op.payload else {
+            assert_eq!("CreateNode", "unexpected payload");
+            return;
+        };
+        assert_eq!(legacy_id.client.0, 1);
+        assert_eq!(legacy_id.seq, 2);
     }
 }

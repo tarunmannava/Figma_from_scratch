@@ -816,5 +816,91 @@ mod tests {
                 );
             }
         }
+
+        #[test]
+        fn prop_local_create_never_reuses_existing_id(
+            client_raw in 1u64..=8,
+            own_count in 1usize..=6,
+            other_count in 0usize..=4,
+            seed in any::<u64>(),
+        ) {
+            let client = ClientId(client_raw);
+            let other = ClientId(client_raw + 10);
+            let mut own_origin = Document::new(client);
+            let mut other_origin = Document::new(other);
+            let mut ops = Vec::with_capacity(own_count + other_count);
+            for i in 0..own_count {
+                let idx_f64 = f64::from(u32::try_from(i).unwrap_or(0));
+                let Ok(op) = own_origin.dispatch(&Command::CreateNode {
+                    kind: if i % 2 == 0 {
+                        NodeKind::Rectangle
+                    } else {
+                        NodeKind::Frame
+                    },
+                    x: idx_f64 * 10.0,
+                    y: idx_f64 * 15.0,
+                    width: 80.0,
+                    height: 60.0,
+                    z_index: i64::try_from(i).unwrap_or(0) + 1,
+                }) else {
+                    prop_assert!(false, "own origin create failed");
+                    return Ok(());
+                };
+                ops.push(op);
+            }
+            for i in 0..other_count {
+                let idx_f64 = f64::from(u32::try_from(i).unwrap_or(0));
+                let Ok(op) = other_origin.dispatch(&Command::CreateNode {
+                    kind: NodeKind::Ellipse,
+                    x: idx_f64 * 20.0,
+                    y: idx_f64 * 25.0,
+                    width: 50.0,
+                    height: 50.0,
+                    z_index: i64::try_from(i).unwrap_or(0) + 100,
+                }) else {
+                    prop_assert!(false, "other origin create failed");
+                    return Ok(());
+                };
+                ops.push(op);
+            }
+
+            // Deterministic Fisher-Yates shuffle driven by `seed`.
+            let mut rng = seed ^ 0x9e37_79b9_7f4a_7c15;
+            for i in (1..ops.len()).rev() {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                let j = usize::try_from(rng % ((i as u64) + 1)).unwrap_or(0);
+                ops.swap(i, j);
+            }
+
+            let mut restored = Document::new(client);
+            for op in &ops {
+                prop_assert!(restored.apply_op(op).is_ok());
+            }
+
+            let existing_ids: std::collections::BTreeSet<NodeId> =
+                restored.scene.nodes.keys().copied().collect();
+            let count_before = restored.scene.visible_nodes().len();
+
+            let Ok(new_op) = restored.dispatch(&Command::CreateNode {
+                kind: NodeKind::Text,
+                x: 42.0,
+                y: 84.0,
+                width: 180.0,
+                height: 36.0,
+                z_index: 999,
+            }) else {
+                prop_assert!(false, "local create after replay failed");
+                return Ok(());
+            };
+            let canvas_core::OpPayload::CreateNode { id: new_id, .. } = new_op.payload else {
+                prop_assert!(false, "expected CreateNode payload");
+                return Ok(());
+            };
+
+            prop_assert!(!existing_ids.contains(&new_id));
+            prop_assert_eq!(restored.scene.visible_nodes().len(), count_before + 1);
+        }
     }
 }

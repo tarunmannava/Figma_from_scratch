@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 9 — Verification Debt: make every live check pass for the right reason",
   "max_critic_retries": 3,
-  "tasks_since_retro": 1,
+  "tasks_since_retro": 2,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -25,18 +25,37 @@
     },
     {
       "id": "T034",
-      "feature_id": "F3.1",
-      "title": "Fix intermittent createTextGesture failure: Layers must show the new Text node",
-      "status": "todo",
-      "retry_count": 0,
+      "feature_id": "F1.3",
+      "title": "Node ids collide after reload, snapshot install, or ClientId adoption, overwriting existing nodes",
+      "status": "done",
+      "retry_count": 1,
+      "escaped_from": "T017",
       "files_scope": [
-        "web/src/ui/app.ts",
+        "crates/canvas-core/src/ops.rs",
+        "crates/canvas-wasm/src/lib.rs",
+        "crates/verify-harness/src/lib.rs",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
         {
-          "criterion": "Bombadil createTextGesture clicking the visible + Text toolbar button always shows the new Text node in Layers",
-          "proof": "web/tests/bombadil/canvas.spec.ts::createTextGesture"
+          "criterion": "After a Document applies (remotely or by replay) a CreateNode whose id uses its own client_id, the next local CreateNode mints a strictly higher seq, so no existing node is overwritten",
+          "proof": "crates/canvas-core/src/ops.rs::create_after_replayed_own_node_mints_fresh_id"
+        },
+        {
+          "criterion": "A proptest over arbitrary replay/restore orders shows local CreateNode never reuses an existing NodeId and node count grows by exactly one",
+          "proof": "crates/verify-harness/src/lib.rs::prop_local_create_never_reuses_existing_id"
+        },
+        {
+          "criterion": "In canvas-wasm, creating a node after restore_workspace_str, install_snapshot_str, or adopt_client_id_str adds a new node and leaves every existing node unchanged",
+          "proof": "crates/canvas-wasm/src/lib.rs::create_after_restore_snapshot_or_adopt_keeps_existing_nodes"
+        },
+        {
+          "criterion": "Bombadil createAfterReloadGesture creates a node, reloads the page, clicks the visible + Text button, and asserts the visible Layers list grows by one with the original node still present",
+          "proof": "web/tests/bombadil/canvas.spec.ts::createAfterReloadGesture"
+        },
+        {
+          "criterion": "A node id deleted before export is never minted again after restore_workspace_str: the workspace export persists each project's next_seq high-water mark (backward-compatible default for older saves) and restore keeps next_seq at or above it",
+          "proof": "crates/canvas-wasm/src/lib.rs::deleted_id_not_reused_after_reload"
         }
       ]
     },
@@ -155,6 +174,30 @@
         {
           "criterion": "Bombadil undoRedoGesture dispatches a realistic buttons: 1 drag on the newly created rectangle, asserts it moved, and verifies the visible Undo and Redo buttons revert and reapply the drag on the same selected node in the visible inspector",
           "proof": "web/tests/bombadil/canvas.spec.ts::undoRedoGesture"
+        }
+      ]
+    },
+    {
+      "id": "T038",
+      "feature_id": "F2.1",
+      "title": "Two sessions of one user share a ClientId, so concurrent creates mint the same NodeId",
+      "status": "todo",
+      "retry_count": 0,
+      "escaped_from": "T017",
+      "files_scope": [
+        "crates/collab-server/src/main.rs",
+        "crates/canvas-wasm/src/lib.rs",
+        "crates/verify-harness/src/lib.rs",
+        "web/src/bridge/sync.ts"
+      ],
+      "acceptance_criteria": [
+        {
+          "criterion": "Each WebSocket connection is assigned a distinct server-derived ClientId even when two connections use the same user token, and spoofed ClientIds are still rejected",
+          "proof": "crates/collab-server/src/main.rs::same_user_two_connections_get_distinct_client_ids"
+        },
+        {
+          "criterion": "A DST in verify-harness with two sessions of one user creating nodes concurrently before syncing converges to the same state_hash with every created node present",
+          "proof": "crates/verify-harness/src/lib.rs::dst_same_user_two_sessions_concurrent_creates_converge"
         }
       ]
     }

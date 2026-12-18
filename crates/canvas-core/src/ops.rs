@@ -794,6 +794,24 @@ impl Document {
         Ok(op)
     }
 
+    /// Advances `next_seq` so it is strictly greater than any existing node's
+    /// sequence number belonging to `self.client_id`.
+    pub fn sync_next_seq(&mut self) {
+        let max_existing = self
+            .scene
+            .nodes
+            .keys()
+            .filter(|id| id.client == self.client_id)
+            .map(|id| id.seq)
+            .max();
+        if let Some(max_seq) = max_existing {
+            let floor = max_seq.saturating_add(1);
+            if self.next_seq < floor {
+                self.next_seq = floor;
+            }
+        }
+    }
+
     fn build_command_payload(&mut self, command: &Command) -> Result<OpPayload, CoreError> {
         match command {
             Command::CreateNode {
@@ -806,6 +824,7 @@ impl Document {
             } => {
                 validate_finite_pair([*x, *y])?;
                 validate_size([*width, *height])?;
+                self.sync_next_seq();
                 let id = NodeId {
                     client: self.client_id,
                     seq: self.next_seq,
@@ -1485,6 +1504,12 @@ impl Document {
     ) -> Result<(), CoreError> {
         validate_finite_pair(position)?;
         validate_size(size)?;
+        if id.client == self.client_id {
+            let floor = id.seq.saturating_add(1);
+            if self.next_seq < floor {
+                self.next_seq = floor;
+            }
+        }
         let record = self
             .scene
             .nodes
@@ -2726,5 +2751,72 @@ mod tests {
         assert!(b.apply_op(&create_op).is_ok());
         assert_eq!(a.state_hash(), b.state_hash());
         assert_eq!(a.scene.visible_nodes(), b.scene.visible_nodes());
+    }
+
+    #[test]
+    fn create_after_replayed_own_node_mints_fresh_id() {
+        let mut session_one = Document::new(ClientId(7));
+        let Ok(rect_op) = session_one.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 10.0,
+            y: 20.0,
+            width: 120.0,
+            height: 80.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let Ok(frame_op) = session_one.dispatch(&Command::CreateNode {
+            kind: NodeKind::Frame,
+            x: 0.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 900.0,
+            z_index: 2,
+        }) else {
+            return;
+        };
+        let Some(rect_id) = node_id_from_op(&rect_op) else {
+            return;
+        };
+        let Some(frame_id) = node_id_from_op(&frame_op) else {
+            return;
+        };
+
+        // Second session / reload with the same ClientId replays its own prior ops out of order.
+        let mut session_two = Document::new(ClientId(7));
+        assert!(session_two.apply_op(&frame_op).is_ok());
+        assert!(session_two.apply_op(&rect_op).is_ok());
+
+        let Ok(text_op) = session_two.dispatch(&Command::CreateNode {
+            kind: NodeKind::Text,
+            x: 40.0,
+            y: 50.0,
+            width: 180.0,
+            height: 36.0,
+            z_index: 3,
+        }) else {
+            return;
+        };
+        let Some(text_id) = node_id_from_op(&text_op) else {
+            return;
+        };
+
+        assert_eq!(text_id.client, ClientId(7));
+        assert!(text_id.seq > frame_id.seq);
+        assert_ne!(text_id, rect_id);
+        assert_ne!(text_id, frame_id);
+
+        let visible = session_two.scene.visible_nodes();
+        assert_eq!(visible.len(), 3);
+        assert!(visible
+            .iter()
+            .any(|n| n.id == rect_id && n.kind == NodeKind::Rectangle));
+        assert!(visible
+            .iter()
+            .any(|n| n.id == frame_id && n.kind == NodeKind::Frame));
+        assert!(visible
+            .iter()
+            .any(|n| n.id == text_id && n.kind == NodeKind::Text));
     }
 }

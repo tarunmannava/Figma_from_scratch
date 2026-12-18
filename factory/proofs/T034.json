@@ -1,0 +1,49 @@
+{
+  "task": "T034",
+  "base": "2bad6712d24a6393bbe745a36604b9ceb529e8ee",
+  "impl_files": [
+    "crates/canvas-core/src/ops.rs",
+    "crates/canvas-wasm/src/lib.rs",
+    "crates/verify-harness/src/lib.rs"
+  ],
+  "proof_files": [
+    "crates/canvas-core/src/ops.rs",
+    "crates/canvas-wasm/src/lib.rs",
+    "crates/verify-harness/src/lib.rs",
+    "web/tests/bombadil/canvas.spec.ts"
+  ],
+  "scope_non_proof_changed": [],
+  "file_hashes": {
+    "crates/canvas-core/src/ops.rs": "c90921dc9b12d3cbb020d340e6865a7a0629273138a118eaab80c97e83decfd0",
+    "crates/canvas-wasm/src/lib.rs": "08f2ff9a5f85d98c1d80d363e584199902c2c323a6f403d1ed84b9fd5026f47a",
+    "crates/verify-harness/src/lib.rs": "eab7734cf690c048af849b862b37b5435bfb167be902b9bf996c0497f0db47d7",
+    "web/tests/bombadil/canvas.spec.ts": "632c1cc9f1f4658359a599a16d33d3ba3933b23baf596c0e99c38ba6d039320b"
+  },
+  "proofs": [
+    {
+      "proof": "crates/canvas-core/src/ops.rs::create_after_replayed_own_node_mints_fresh_id",
+      "red": "fail",
+      "green": "pass"
+    },
+    {
+      "proof": "crates/verify-harness/src/lib.rs::prop_local_create_never_reuses_existing_id",
+      "red": "fail",
+      "green": "pass"
+    },
+    {
+      "proof": "crates/canvas-wasm/src/lib.rs::create_after_restore_snapshot_or_adopt_keeps_existing_nodes",
+      "red": "fail",
+      "green": "pass"
+    },
+    {
+      "proof": "web/tests/bombadil/canvas.spec.ts::createAfterReloadGesture",
+      "red": "fail",
+      "green": "pass"
+    },
+    {
+      "proof": "crates/canvas-wasm/src/lib.rs::deleted_id_not_reused_after_reload",
+      "red": "fail",
+      "green": "pass"
+    }
+  ]
+}

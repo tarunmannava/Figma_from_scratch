@@ -463,6 +463,121 @@ const createTextGesture = checkedAction("createTextGesture", async (document) =>
   }
 });
 
+const createAfterReloadGesture = checkedAction(
+  "createAfterReloadGesture",
+  async (document, window) => {
+    const navNow = window.performance.getEntriesByType("navigation")[0] as
+      | PerformanceNavigationTiming
+      | undefined;
+    let phase = window.localStorage.getItem("ffs-create-after-reload");
+    if (phase === "done" && navNow?.type !== "reload") {
+      window.localStorage.removeItem("ffs-create-after-reload");
+      window.localStorage.removeItem("ffs-create-after-reload-project");
+      phase = null;
+    }
+    if (phase === "done") {
+      return;
+    }
+    if (phase === "pending") {
+      if (navNow?.type !== "reload") {
+        return;
+      }
+      const expectedPid = window.localStorage.getItem("ffs-create-after-reload-project") ?? "";
+      if (expectedPid.length > 0) {
+        const activeTab = document.querySelector("#project-tabs .project-tab.is-active");
+        const activePid = activeTab instanceof HTMLElement ? (activeTab.dataset.projectId ?? "") : "";
+        if (activePid !== expectedPid) {
+          const cardOpen = document.querySelector(
+            `#projects-list .project-card[data-project-id="${expectedPid}"] .btn-open-project`,
+          );
+          if (cardOpen instanceof HTMLElement) {
+            cardOpen.click();
+          } else {
+            // A random Delete action removed our test project between reload and phase 2.
+            window.localStorage.removeItem("ffs-create-after-reload");
+            window.localStorage.removeItem("ffs-create-after-reload-project");
+            return;
+          }
+        }
+      }
+      const restored = await waitUntil(
+        window,
+        () => document.querySelectorAll("#layers-list .layer-item").length > 0,
+      );
+      if (!restored) {
+        throw new Error("Restored layer must exist after reload");
+      }
+      const hub = document.getElementById("projects-hub");
+      const openBtn = document.getElementById("btn-open-project");
+      if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+        openBtn.click();
+      }
+      const beforeRows = [...document.querySelectorAll("#layers-list .layer-item")].map(
+        (row) => row.textContent ?? "",
+      );
+      if (beforeRows.length === 0) {
+        throw new Error("Layers must contain the persisted node after reload");
+      }
+      openInsertMenu(document);
+      const textBtn = document.getElementById("btn-text");
+      if (!(textBtn instanceof HTMLElement) || textBtn.offsetWidth <= 0) {
+        throw new Error("+ Text toolbar button must be visible after reload");
+      }
+      textBtn.click();
+      const afterRows = [...document.querySelectorAll("#layers-list .layer-item")].map(
+        (row) => row.textContent ?? "",
+      );
+      if (afterRows.length !== beforeRows.length + 1) {
+        throw new Error(
+          `Layers must grow by one after reload (${beforeRows.length} -> ${afterRows.length})`,
+        );
+      }
+      for (const original of beforeRows) {
+        if (!afterRows.includes(original)) {
+          throw new Error(
+            `Original layer '${original}' must remain present after creating Text post-reload`,
+          );
+        }
+      }
+      if (!afterRows.some((label) => label.includes("Text"))) {
+        throw new Error("Layers must show the new Text node after reload");
+      }
+      window.localStorage.setItem("ffs-create-after-reload", "done");
+      return;
+    }
+
+    const hub = document.getElementById("projects-hub");
+    const openBtn = document.getElementById("btn-open-project");
+    if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+      openBtn.click();
+    }
+    const newBtn = document.getElementById("btn-new-project");
+    if (newBtn instanceof HTMLElement) {
+      newBtn.click();
+    }
+    openInsertMenu(document);
+    const rectBtn = document.getElementById("btn-rect");
+    if (!(rectBtn instanceof HTMLElement) || rectBtn.offsetWidth <= 0) {
+      throw new Error("+ Rectangle toolbar button must be visible");
+    }
+    rectBtn.click();
+    const persisted = await waitUntil(
+      window,
+      () =>
+        document.querySelectorAll("#layers-list .layer-item").length > 0 &&
+        window.localStorage.getItem("figma.workspace.v1") !== null,
+    );
+    if (!persisted) {
+      throw new Error("Created node must persist before reload");
+    }
+    const activeTab = document.querySelector("#project-tabs .project-tab.is-active");
+    const activePid = activeTab instanceof HTMLElement ? (activeTab.dataset.projectId ?? "") : "";
+    window.localStorage.setItem("ffs-create-after-reload-project", activePid);
+    window.localStorage.setItem("ffs-create-after-reload", "pending");
+    window.location.reload();
+  },
+);
+
 function selectedLayerKey(document: Document): string {
   const selected = document.querySelector("#layers-list .layer-item.is-selected");
   if (!(selected instanceof HTMLElement)) {
@@ -634,6 +749,7 @@ export const actions = weighted([
   [2, undoRedoGesture()],
   [2, createFrameGesture()],
   [2, createTextGesture()],
+  [2, createAfterReloadGesture()],
   [2, fillStrokeGesture()],
   [2, composeScreenGesture()],
   [1, collabConnectProbe()],

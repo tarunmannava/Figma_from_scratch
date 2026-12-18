@@ -759,6 +759,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 053 — NodeId Collision After Reload Overwrote Nodes (T034, escaped from T017)
+- **Status**: Critic PASS on retry 1 (Executor: Gemini; Critic: Claude). `make check` green, including full Bombadil.
+- **Goal**: Triage the intermittent `createTextGesture` failure (`Layers must show the new Text node`).
+- **Verification Run**:
+  - `make prove TASK=T034`, rerun by the Critic: 5 proofs (core unit, verify-harness proptest, two canvas-wasm tests, Bombadil `createAfterReloadGesture`), all red=fail by assertion and green=pass. 5 + 3 full smoke runs with 0 violations.
+  - Critic retry 1: create, delete, export, restore, create minted the deleted node's id (`seq 2`).
+- **What Verification Caught / Observed**:
+  - Real data corruption, not a stale test: `next_seq` advanced only on local mint, so after reload, snapshot install, or ClientId adoption, a new node reused an existing `NodeId` and overwrote it in place. It was masked for months because Bombadil ignored thrown assertions. T037 (`fillStrokeGesture`) had the same cause.
+  - Exports kept only visible nodes, so the first fix still reused deleted ids. One user in two tabs shares a ClientId, so concurrent creates can still collide: queued as T038.
+- **How We Improved**:
+  - `Document` raises `next_seq` past any applied own-client `CreateNode` and rescans before minting; workspace export persists `next_seq` (serde default for old saves); snapshot install keeps the higher mark.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>
