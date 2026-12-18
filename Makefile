@@ -1,9 +1,10 @@
-.PHONY: help check factory test-rust test-prop test-web wasm dev-server dev-web setup-check install-hooks
+.PHONY: help check factory prove test-rust test-prop test-web wasm dev-server dev-web setup-check install-hooks
 
 help:
 	@echo "Software Factory Targets:"
 	@echo "  make factory       - Run deterministic boundary, schema, and feature-map checks"
 	@echo "  make check         - Run fmt, clippy, and all per-feature factory gates (incl. Bombadil)"
+	@echo "  make prove TASK=T0NN - Red/green proof: criteria tests fail without the change, pass with it"
 	@echo "  make test-rust     - Run Rust unit & property tests"
 	@echo "  make wasm          - Build crates/canvas-wasm into web/pkg"
 	@echo "  make install-hooks - Enable .githooks/pre-push verification hook"
@@ -15,6 +16,10 @@ setup-check:
 
 factory:
 	@python3 scripts/factory_check.py
+
+prove:
+	@test -n "$(TASK)" || (echo "usage: make prove TASK=T0NN" && exit 2)
+	python3 scripts/prove_task.py $(TASK)
 
 test-rust:
 	cargo test --workspace
@@ -35,6 +40,7 @@ wasm:
 check:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
+	python3 -m unittest discover -s scripts/tests
 	python3 scripts/factory_check.py --run-gates
 
 install-hooks:

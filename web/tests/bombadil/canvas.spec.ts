@@ -6,7 +6,22 @@ export * from "@antithesishq/bombadil/browser/defaults";
 
 const EMPTY_DOC_HASH = "a8c7f832281a39c5";
 
-const cycleProject = registerCustomAction("cycleProject", async (document) => {
+function checkedAction(
+  name: string,
+  handler: (document: Document, window: Window) => Promise<void>,
+) {
+  return registerCustomAction(name, async (document, window) => {
+    try {
+      await handler(document, window);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[bombadil:${name}] ${message}`);
+      throw err;
+    }
+  });
+}
+
+const cycleProject = checkedAction("cycleProject", async (document) => {
   const tabs = [...document.querySelectorAll("#project-tabs .project-tab")];
   if (tabs.length <= 1) {
     return;
@@ -18,7 +33,7 @@ const cycleProject = registerCustomAction("cycleProject", async (document) => {
   }
 });
 
-const navigateHubEditor = registerCustomAction("navigateHubEditor", async (document) => {
+const navigateHubEditor = checkedAction("navigateHubEditor", async (document) => {
   const hub = document.getElementById("projects-hub");
   const editor = document.getElementById("editor-workbench");
   const openBtn = document.getElementById("btn-open-project");
@@ -35,7 +50,7 @@ const navigateHubEditor = registerCustomAction("navigateHubEditor", async (docum
   }
 });
 
-const dragOnCanvas = registerCustomAction("dragOnCanvas", async (document, window) => {
+const dragOnCanvas = checkedAction("dragOnCanvas", async (document, window) => {
   const canvas = document.getElementById("viewport");
   if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
@@ -64,7 +79,7 @@ const dragOnCanvas = registerCustomAction("dragOnCanvas", async (document, windo
   );
 });
 
-const hoverOnCanvas = registerCustomAction("hoverOnCanvas", async (document, window) => {
+const hoverOnCanvas = checkedAction("hoverOnCanvas", async (document, window) => {
   const canvas = document.getElementById("viewport");
   if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
@@ -101,7 +116,7 @@ const openCollabMenu = (document: Document): void => {
   }
 };
 
-const undoRedoGesture = registerCustomAction("undoRedoGesture", async (document, window) => {
+const undoRedoGesture = checkedAction("undoRedoGesture", async (document, window) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
@@ -145,7 +160,7 @@ const undoRedoGesture = registerCustomAction("undoRedoGesture", async (document,
   redoBtn.click();
 });
 
-const zoomControlsGesture = registerCustomAction("zoomControlsGesture", async (document) => {
+const zoomControlsGesture = checkedAction("zoomControlsGesture", async (document) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
@@ -174,7 +189,7 @@ const zoomControlsGesture = registerCustomAction("zoomControlsGesture", async (d
   }
 });
 
-const collabConnectProbe = registerCustomAction("collabConnectProbe", async (document) => {
+const collabConnectProbe = checkedAction("collabConnectProbe", async (document) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
@@ -216,7 +231,7 @@ const waitUntil = async (window: Window, pred: () => boolean): Promise<boolean> 
   return pred();
 };
 
-const reloadPersistence = registerCustomAction("reloadPersistence", async (document, window) => {
+const reloadPersistence = checkedAction("reloadPersistence", async (document, window) => {
   const navNow = window.performance.getEntriesByType("navigation")[0] as
     | PerformanceNavigationTiming
     | undefined;
@@ -264,7 +279,7 @@ const reloadPersistence = registerCustomAction("reloadPersistence", async (docum
   window.location.reload();
 });
 
-const showRemoteCursor = registerCustomAction("showRemoteCursor", async (document, window) => {
+const showRemoteCursor = checkedAction("showRemoteCursor", async (document, window) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
@@ -298,7 +313,7 @@ const showRemoteCursor = registerCustomAction("showRemoteCursor", async (documen
   }
 });
 
-const createFrameGesture = registerCustomAction("createFrameGesture", async (document) => {
+const createFrameGesture = checkedAction("createFrameGesture", async (document) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
@@ -358,7 +373,7 @@ const createFrameGesture = registerCustomAction("createFrameGesture", async (doc
   }
 });
 
-const createTextGesture = registerCustomAction("createTextGesture", async (document) => {
+const createTextGesture = checkedAction("createTextGesture", async (document) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
@@ -387,7 +402,7 @@ function inspectorGeom(document: Document): string {
     .join(",");
 }
 
-const composeScreenGesture = registerCustomAction("composeScreenGesture", async (document) => {
+const composeScreenGesture = checkedAction("composeScreenGesture", async (document) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
@@ -492,7 +507,7 @@ const composeScreenGesture = registerCustomAction("composeScreenGesture", async 
   }
 });
 
-const fillStrokeGesture = registerCustomAction("fillStrokeGesture", async (document) => {
+const fillStrokeGesture = checkedAction("fillStrokeGesture", async (document) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {

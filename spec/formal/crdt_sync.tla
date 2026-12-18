@@ -7,7 +7,7 @@
 
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Clients, Ops, Nodes, NoParent
+CONSTANTS Clients, Ops, Nodes, NoParent, MaxStamp
 
 VARIABLES
     applied,    \* applied[c] \subseteq Ops: operations applied at client c
@@ -51,7 +51,7 @@ MergeReparent(dst, src, n) ==
 Next ==
     \/ \E c \in Clients, op \in Ops : MintOp(c, op)
     \/ \E c \in Clients, op \in Ops : DeliverOp(c, op)
-    \/ \E c \in Clients, n \in Nodes, p \in Nodes \cup {NoParent}, ts \in Nat :
+    \/ \E c \in Clients, n \in Nodes, p \in Nodes \cup {NoParent}, ts \in 1..MaxStamp :
          MintReparent(c, n, p, ts)
     \/ \E dst, src \in Clients, n \in Nodes : MergeReparent(dst, src, n)
 

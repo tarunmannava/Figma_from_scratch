@@ -81,6 +81,99 @@
         "Dragging a frame by its title area above the frame also moves it",
         "Bombadil still passes its canvas gestures with visible controls"
       ]
+    },
+    {
+      "id": "T030",
+      "feature_id": "F3.1",
+      "title": "Bombadil proves wrapped text grows its box inside a stacked frame",
+      "status": "todo",
+      "retry_count": 0,
+      "escaped_from": "T026",
+      "files_scope": [
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        {
+          "criterion": "A Bombadil gesture enters text wider than its stacked Screen frame and asserts via the visible inspector that the Text node's height exceeds one line",
+          "proof": "web/tests/bombadil/canvas.spec.ts::wrappedTextGesture"
+        },
+        {
+          "criterion": "The same gesture asserts the next stacked sibling's visible Y starts at or below the wrapped Text node's bottom edge",
+          "proof": "web/tests/bombadil/canvas.spec.ts::wrappedTextGesture"
+        }
+      ]
+    },
+    {
+      "id": "T031",
+      "feature_id": "F1.2",
+      "title": "Bombadil regression for dragging a selected frame at high zoom",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        {
+          "criterion": "A Bombadil gesture zooms past 200%, selects a Frame in Layers, drags inside it with buttons: 1, and asserts the visible inspector X/Y of the frame changed",
+          "proof": "web/tests/bombadil/canvas.spec.ts::frameDragAtZoomGesture"
+        },
+        {
+          "criterion": "The gesture asserts a free-layout child moved by the same delta as its frame",
+          "proof": "web/tests/bombadil/canvas.spec.ts::frameDragAtZoomGesture"
+        }
+      ]
+    },
+    {
+      "id": "T032",
+      "feature_id": "F3.1",
+      "title": "Fix composeScreenGesture failure: Padding control must be visible",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        {
+          "criterion": "Bombadil composeScreenGesture sees a visible Padding control (offsetWidth > 0) after selecting the Screen frame and clicking Row layout",
+          "proof": "web/tests/bombadil/canvas.spec.ts::composeScreenGesture"
+        }
+      ]
+    },
+    {
+      "id": "T033",
+      "feature_id": "F2.2",
+      "title": "Fix undoRedoGesture failure: Undo button does not revert canvas drag",
+      "status": "todo",
+      "retry_count": 0,
+      "escaped_from": "T009",
+      "files_scope": [
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        {
+          "criterion": "Bombadil undoRedoGesture sees the visible Undo button revert a canvas drag back to the pre-drag geometry in the visible inspector",
+          "proof": "web/tests/bombadil/canvas.spec.ts::undoRedoGesture"
+        }
+      ]
+    },
+    {
+      "id": "T034",
+      "feature_id": "F3.1",
+      "title": "Fix intermittent createTextGesture failure: Layers must show the new Text node",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        {
+          "criterion": "Bombadil createTextGesture clicking the visible + Text toolbar button always shows the new Text node in Layers",
+          "proof": "web/tests/bombadil/canvas.spec.ts::createTextGesture"
+        }
+      ]
     }
   ]
 }

@@ -20,6 +20,7 @@ __pycache__/
 
 # Factory artifacts / logs
 factory/reports/
+.tlc/
 
 # Local runtime DB files
 *.db

@@ -14,6 +14,7 @@ Enforces:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -21,19 +22,90 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
-LINE_COMMENT_RE = re.compile(r"//.*?$", re.MULTILINE)
+PROOF_RE = re.compile(r"^[^:\s]+::\S+$")
+TASK_ID_RE = re.compile(r"^T\d{3}$")
+ACTIVE_TASK_STATUSES = {"in_progress", "critic_failed"}
+BOOKKEEPING_FILES = {"factory/BACKLOG.json", "factory/feature_map.json", "docs/EXPERIMENT_LOG.md"}
+PROOF_DIR = "factory/proofs"
 
 
 def strip_code_comments(text: str, suffix: str) -> str:
-    if suffix in {".rs", ".ts", ".tsx", ".js"}:
-        text = BLOCK_COMMENT_RE.sub("", text)
-        text = LINE_COMMENT_RE.sub("", text)
-    return text
+    if suffix not in {".rs", ".ts", ".tsx", ".js", ".mjs"}:
+        return text
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    is_rust = suffix == ".rs"
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if is_rust and text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            continue
+        if ch == '"' or (not is_rust and ch in {"'", "`"}):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = text[i]
+                out.append(c)
+                i += 1
+                if c == "\\" and i < n:
+                    out.append(text[i])
+                    i += 1
+                elif c == quote:
+                    break
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def sha256_file(path: Path) -> str:
+    try:
+        if not path.is_file():
+            return "<deleted>"
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "<deleted>"
+
+
+def has_proof_definition(path: Path, symbol: str) -> bool:
+    if not path.is_file():
+        return False
+    stripped = strip_code_comments(path.read_text(encoding="utf-8"), path.suffix)
+    sym = re.escape(symbol)
+    if path.suffix == ".rs":
+        return re.search(rf"\bfn\s+{sym}\s*(?:<[^>]*>)?\s*\(", stripped) is not None
+    if path.suffix in {".ts", ".tsx", ".mjs", ".js"}:
+        return (
+            re.search(rf"\b(?:const|let|var)\s+{sym}\b\s*(?::[^=]+)?=", stripped) is not None
+            or re.search(rf"\bfunction\s+{sym}\s*(?:<[^>]*>)?\s*\(", stripped) is not None
+            or re.search(rf"""\b(?:registerCustomAction|checkedAction)\s*\(\s*["']{sym}["']""", stripped) is not None
+        )
+    return False
 
 
 def load_json(path: Path) -> Any:
@@ -227,8 +299,21 @@ def check_vision_and_backlog(valid_feature_ids: set[str]) -> list[str]:
     data = load_json(backlog_path)
     max_retries = data.get("max_critic_retries", 3)
     valid_statuses = {"todo", "in_progress", "critic_failed", "done"}
-    for task in data.get("tasks", []):
+    tasks = backlog_tasks(data)
+    head_statuses = head_backlog_statuses()
+    errors.extend(check_task_scope(tasks))
+    seen_task_ids: set[str] = set()
+    for task in tasks:
         tid = task.get("id", "<unknown>")
+        if tid in seen_task_ids:
+            errors.append(f"BACKLOG: duplicate task id '{tid}'")
+        seen_task_ids.add(tid)
+        escaped_from = task.get("escaped_from")
+        if escaped_from is not None and (
+            not isinstance(escaped_from, str) or not TASK_ID_RE.match(escaped_from) or escaped_from == tid
+        ):
+            errors.append(f"BACKLOG task {tid}: escaped_from must name the earlier task id (e.g. 'T026')")
+        errors.extend(check_acceptance_proofs(task, head_statuses))
         fid = task.get("feature_id")
         if fid not in valid_feature_ids:
             errors.append(f"BACKLOG task {tid}: unknown feature_id '{fid}'")
@@ -244,7 +329,7 @@ def check_vision_and_backlog(valid_feature_ids: set[str]) -> list[str]:
         touches_ui = any(
             p == "web/index.html" or p.startswith("web/src/ui/") for p in files_scope
         )
-        criteria_text = " ".join(str(c) for c in task.get("acceptance_criteria", []))
+        criteria_text = " ".join(criterion_text(c) for c in task.get("acceptance_criteria", []))
         if touches_ui:
             visible_ok = any(
                 token in criteria_text
@@ -266,6 +351,231 @@ def check_vision_and_backlog(valid_feature_ids: set[str]) -> list[str]:
                 )
 
     return errors
+
+
+def backlog_tasks(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return list(data.get("tasks") or []) + list(data.get("hotfixes") or [])
+
+
+def head_backlog_statuses() -> dict[str, str]:
+    res = subprocess.run(
+        ["git", "show", "HEAD:factory/BACKLOG.json"], cwd=ROOT, capture_output=True, text=True
+    )
+    if res.returncode != 0:
+        return {}
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        str(t["id"]): str(t.get("status", ""))
+        for t in backlog_tasks(data)
+        if isinstance(t, dict) and t.get("id")
+    }
+
+
+def criterion_text(criterion: Any) -> str:
+    if isinstance(criterion, dict):
+        return str(criterion.get("criterion", ""))
+    return str(criterion)
+
+
+def check_acceptance_proofs(task: dict[str, Any], head_statuses: dict[str, str] | None = None) -> list[str]:
+    """Each criterion must name the test that proves it as `path::symbol`.
+
+    Plain-string criteria are tolerated only on tasks already `done` before proofs existed.
+    Proofs on `done` tasks must resolve to a real symbol; proofs on open tasks must point at
+    an existing file or one inside `files_scope`, so the Executor is allowed to write it.
+    """
+    errors: list[str] = []
+    tid = task.get("id", "<unknown>")
+    status = task.get("status")
+    files_scope = {str(p) for p in task.get("files_scope", [])}
+    for idx, criterion in enumerate(task.get("acceptance_criteria", []), start=1):
+        if isinstance(criterion, str):
+            if status != "done":
+                errors.append(
+                    f"BACKLOG task {tid}: criterion {idx} must be "
+                    '{"criterion": ..., "proof": "path::test_symbol"}'
+                )
+            continue
+        proof = criterion.get("proof") if isinstance(criterion, dict) else None
+        if not isinstance(criterion, dict) or not criterion.get("criterion") or not isinstance(proof, str):
+            errors.append(f"BACKLOG task {tid}: criterion {idx} needs non-empty 'criterion' and 'proof'")
+            continue
+        if not PROOF_RE.match(proof):
+            errors.append(f"BACKLOG task {tid}: criterion {idx} proof '{proof}' must be 'path::test_symbol'")
+            continue
+        rel, symbol = proof.split("::", 1)
+        full = ROOT / rel
+        if status == "done":
+            if not full.is_file():
+                errors.append(f"BACKLOG task {tid}: proof file missing: {rel}")
+            elif not has_proof_definition(full, symbol):
+                errors.append(f"BACKLOG task {tid}: proof symbol '{symbol}' not defined in {rel}")
+        elif not full.is_file() and rel not in files_scope:
+            errors.append(f"BACKLOG task {tid}: proof file {rel} neither exists nor is in files_scope")
+    if status == "done" and any(isinstance(c, dict) for c in task.get("acceptance_criteria", [])):
+        errors.extend(check_proof_record(task, head_statuses or {}))
+    return errors
+
+
+def check_proof_record(task: dict[str, Any], head_statuses: dict[str, str] | None = None) -> list[str]:
+    tid = task.get("id", "<unknown>")
+    record_path = ROOT / PROOF_DIR / f"{tid}.json"
+    if not record_path.exists():
+        return [f"BACKLOG task {tid}: done without {PROOF_DIR}/{tid}.json; run `make prove TASK={tid}`"]
+    try:
+        record = load_json(record_path)
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"BACKLOG task {tid}: malformed proof record {PROOF_DIR}/{tid}.json: {exc}"]
+    if not isinstance(record, dict):
+        return [f"BACKLOG task {tid}: proof record {PROOF_DIR}/{tid}.json must be a JSON object"]
+
+    errors: list[str] = []
+    if record.get("task") != tid:
+        errors.append(
+            f"BACKLOG task {tid}: proof record task mismatch (expected '{tid}', got '{record.get('task')}')"
+        )
+
+    raw_proofs = record.get("proofs")
+    if not isinstance(raw_proofs, list):
+        return errors + [f"BACKLOG task {tid}: proof record 'proofs' must be a list"]
+
+    results: dict[str, dict[str, Any]] = {}
+    for entry in raw_proofs:
+        if isinstance(entry, dict) and isinstance(entry.get("proof"), str):
+            results[entry["proof"]] = entry
+        else:
+            errors.append(f"BACKLOG task {tid}: malformed entry in proof record 'proofs'")
+
+    impl_files = record.get("impl_files")
+    if impl_files is None:
+        impl_files = []
+    elif not isinstance(impl_files, list) or not all(isinstance(f, str) for f in impl_files):
+        errors.append(f"BACKLOG task {tid}: proof record 'impl_files' must be a list of paths")
+        impl_files = []
+    test_only = len(impl_files) == 0
+
+    scope_non_proof_changed = record.get("scope_non_proof_changed")
+    if test_only and isinstance(scope_non_proof_changed, list) and scope_non_proof_changed:
+        errors.append(
+            f"BACKLOG task {tid}: impl_files is empty (red skipped) while non-proof scope files changed: "
+            f"{scope_non_proof_changed}"
+        )
+
+    seen_proofs: list[str] = []
+    for criterion in task.get("acceptance_criteria", []):
+        if not isinstance(criterion, dict):
+            continue
+        proof = criterion.get("proof")
+        if not isinstance(proof, str) or not PROOF_RE.match(proof):
+            continue
+        if proof in seen_proofs:
+            continue
+        seen_proofs.append(proof)
+        result = results.get(proof)
+        if result is None:
+            errors.append(f"BACKLOG task {tid}: proof record lacks '{proof}'")
+            continue
+        red_ok = result.get("red") == "fail" or (test_only and result.get("red") == "skipped")
+        if not red_ok or result.get("green") != "pass":
+            errors.append(
+                f"BACKLOG task {tid}: '{proof}' must fail without the implementation and pass with it "
+                f"(red={result.get('red')}, green={result.get('green')})"
+            )
+
+    newly_done = (head_statuses or {}).get(tid) != "done"
+    if newly_done:
+        proof_files = {p.split("::", 1)[0] for p in seen_proofs}
+        file_hashes = record.get("file_hashes")
+        if not isinstance(file_hashes, dict) or not file_hashes:
+            errors.append(
+                f"BACKLOG task {tid}: proof record missing 'file_hashes'; rerun `make prove TASK={tid}`"
+            )
+        else:
+            expected_tracked = set(impl_files) | proof_files
+            missing_hashes = sorted(f for f in expected_tracked if f not in file_hashes)
+            if missing_hashes:
+                errors.append(
+                    f"BACKLOG task {tid}: proof record missing hashes for {missing_hashes}; "
+                    f"rerun `make prove TASK={tid}`"
+                )
+            for rel, expected_hash in sorted(file_hashes.items()):
+                if not isinstance(rel, str) or not isinstance(expected_hash, str):
+                    errors.append(f"BACKLOG task {tid}: invalid file_hashes entry in proof record")
+                    continue
+                target = ROOT / rel
+                if expected_hash != "<deleted>" and not target.is_file():
+                    errors.append(
+                        f"BACKLOG task {tid}: hashed file deleted after make prove ({rel}); rerun `make prove TASK={tid}`"
+                    )
+                    continue
+                actual_hash = sha256_file(target)
+                if actual_hash != expected_hash:
+                    errors.append(
+                        f"BACKLOG task {tid}: code changed after make prove ({rel}); rerun `make prove TASK={tid}`"
+                    )
+        if test_only:
+            changed = changed_files()
+            if changed is not None:
+                files_scope = {str(p) for p in task.get("files_scope", [])}
+                non_proof_changed = sorted(
+                    rel
+                    for rel in changed
+                    if rel in files_scope and rel not in proof_files and rel not in BOOKKEEPING_FILES
+                )
+                if non_proof_changed:
+                    errors.append(
+                        f"BACKLOG task {tid}: impl_files is empty (red skipped) while non-proof scope files "
+                        f"differ from HEAD: {non_proof_changed}"
+                    )
+    return errors
+
+
+def changed_files() -> list[str] | None:
+    diff = subprocess.run(
+        ["git", "diff", "--name-only", "HEAD"], cwd=ROOT, capture_output=True, text=True
+    )
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True
+    )
+    if diff.returncode != 0 or untracked.returncode != 0:
+        return None
+    return sorted({line for line in (diff.stdout + untracked.stdout).splitlines() if line})
+
+
+def check_task_scope(tasks: list[dict[str, Any]]) -> list[str]:
+    active = [t for t in tasks if t.get("status") in ACTIVE_TASK_STATUSES]
+    if not active:
+        return []
+    if len(active) > 1:
+        ids = ", ".join(str(t.get("id")) for t in active)
+        return [f"BACKLOG: only one task may be in_progress/critic_failed at a time (found {ids})"]
+    task = active[0]
+    changed = changed_files()
+    if changed is None:
+        return []
+    active_proof = f"{PROOF_DIR}/{task.get('id')}.json"
+    allowed = {str(p) for p in task.get("files_scope", [])} | BOOKKEEPING_FILES | {active_proof}
+    return [
+        f"BACKLOG task {task.get('id')}: changed file outside files_scope: {rel}"
+        for rel in changed
+        if rel not in allowed
+    ]
+
+
+def escaped_defects() -> list[tuple[str, str]]:
+    backlog_path = ROOT / "factory" / "BACKLOG.json"
+    if not backlog_path.exists():
+        return []
+    return [
+        (str(t.get("id")), str(t["escaped_from"]))
+        for t in backlog_tasks(load_json(backlog_path))
+        if t.get("escaped_from")
+    ]
 
 
 def check_boundaries() -> list[str]:
@@ -324,26 +634,83 @@ def check_formal_specs() -> tuple[list[str], list[str]]:
             if tok not in text:
                 errors.append(f"{rel}: missing TLA+ section '{tok}'")
 
+        if not tla.with_suffix(".cfg").exists():
+            errors.append(f"{rel}: missing model config {tla.with_suffix('.cfg').name}; an unbounded spec is never checked")
+
     tla_jar = os.environ.get("TLA2TOOLS_JAR")
-    java_bin = shutil.which("java")
-    if java_bin and tla_jar and Path(tla_jar).exists():
+    java = os.environ.get("JAVA_BIN") or shutil.which("java")
+    java_ok = False
+    if java:
+        try:
+            java_ok = subprocess.run([str(java), "-version"], capture_output=True).returncode == 0
+        except OSError:
+            java_ok = False
+    if java_ok and tla_jar and Path(tla_jar).exists():
+        deep = os.environ.get("FACTORY_TLC_DEEP") == "1"
         for tla in tla_files:
             cfg = tla.with_suffix(".cfg")
-            if cfg.exists():
+            deep_cfg = tla.with_name(f"{tla.stem}.deep.cfg")
+            if deep and deep_cfg.exists():
+                cfg = deep_cfg
+            if not cfg.exists():
+                continue
+            with tempfile.TemporaryDirectory() as metadir:
                 res = subprocess.run(
-                    [java_bin, "-cp", tla_jar, "tlc2.TLC", "-config", str(cfg), str(tla)],
-                    cwd=ROOT,
+                    [str(java), "-XX:+UseParallelGC", "-cp", tla_jar, "tlc2.TLC", "-workers", "auto",
+                     "-metadir", metadir, "-config", cfg.name, tla.name],
+                    cwd=tla.parent,
                 )
-                if res.returncode != 0:
-                    errors.append(f"TLC model check failed for {tla.name}")
+            if res.returncode != 0:
+                errors.append(f"TLC model check failed for {tla.name}")
+            else:
+                notes.append(f"TLC model check passed for {tla.name} ({cfg.name}).")
+    elif os.environ.get("FACTORY_REQUIRE_TLC") == "1":
+        errors.append("FACTORY_REQUIRE_TLC=1 but Java or TLA2TOOLS_JAR is unavailable")
     else:
         notes.append("TLC model checker skipped (Java / TLA2TOOLS_JAR not configured); structural TLA+ check passed.")
 
     return errors, notes
 
 
+def check_bombadil_checked_actions(path: Path) -> list[str]:
+    text = strip_code_comments(path.read_text(encoding="utf-8"), path.suffix)
+    calls = list(re.finditer(r"\bregisterCustomAction\s*\(", text))
+    if not calls:
+        return []
+    helper_span: tuple[int, int] | None = None
+    helper_m = re.search(r"\bfunction\s+checkedAction\s*\(", text)
+    if helper_m:
+        brace = text.find("{", helper_m.end())
+        if brace != -1:
+            depth = 1
+            i = brace + 1
+            n = len(text)
+            while i < n and depth > 0:
+                if text[i] == "{":
+                    depth += 1
+                elif text[i] == "}":
+                    depth -= 1
+                i += 1
+            if depth == 0:
+                helper_span = (brace, i)
+    rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
+    errors: list[str] = []
+    for m in calls:
+        if helper_span is None or not (helper_span[0] <= m.start() < helper_span[1]):
+            errors.append(
+                f"{rel}: direct registerCustomAction(...) call outside checkedAction helper; "
+                "route custom actions through checkedAction so thrown errors trigger console.error"
+            )
+            break
+    return errors
+
+
 def check_ui_gates() -> list[str]:
     errors: list[str] = []
+    bombadil_dir = ROOT / "web" / "tests" / "bombadil"
+    if bombadil_dir.exists():
+        for spec_path in sorted(bombadil_dir.glob("*.ts")):
+            errors.extend(check_bombadil_checked_actions(spec_path))
     bombadil_source = collect_bombadil_text()
     if "offsetWidth" not in bombadil_source:
         errors.append(
@@ -468,6 +835,7 @@ def write_verification_report(
     gate_results: list[tuple[str, str, str]],
     formal_notes: list[str],
     passed: bool,
+    escaped: list[tuple[str, str]],
 ) -> Path:
     report_dir = ROOT / "factory" / "reports"
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -485,6 +853,11 @@ def write_verification_report(
     if (report_dir / "bombadil-trace.bin").exists():
         artifacts.append("- Bombadil Trace: `factory/reports/bombadil-trace.bin`")
     artifacts_md = "\n".join(artifacts) if artifacts else "- None generated."
+    escaped_md = (
+        "\n".join(f"- `{fix}` fixes a defect that escaped `{origin}`" for fix, origin in escaped)
+        if escaped
+        else "- None recorded."
+    )
 
     report_path.write_text(
         f"""# Software Factory Verification Report
@@ -498,6 +871,9 @@ def write_verification_report(
 
 ## Review Artifacts
 {artifacts_md}
+
+## Escaped Defects ({len(escaped)})
+{escaped_md}
 
 ## Formal Verification Notes
 {notes_md}
@@ -554,11 +930,15 @@ def main() -> int:
                 errors.append("Missing factory/reports/latest-hub.png screenshot")
             if not (report_dir / "latest-editor.png").exists():
                 errors.append("Missing factory/reports/latest-editor.png screenshot")
-        report_path = write_verification_report(gate_results, formal_notes, passed=not errors)
+        report_path = write_verification_report(
+            gate_results, formal_notes, passed=not errors, escaped=escaped_defects()
+        )
         print(f"[INFO] Verification report written to {report_path.relative_to(ROOT)}")
 
     for note in formal_notes:
         print(f"[INFO] {note}")
+    for fix, origin in escaped_defects():
+        print(f"[INFO] Escaped defect: {fix} fixes a bug that passed review in {origin}")
     for w in warnings:
         print(f"[WARN] {w}")
 

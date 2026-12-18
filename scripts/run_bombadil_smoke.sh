@@ -7,12 +7,19 @@ cd "$ROOT_DIR"
 mkdir -p factory/reports
 
 BOMBADIL_TIME_LIMIT="${BOMBADIL_TIME_LIMIT:-16s}"
+BOMBADIL_SPEC="${BOMBADIL_SPEC:-web/tests/bombadil/canvas.spec.ts}"
+BOMBADIL_TRACE_PATH="${BOMBADIL_TRACE_PATH:-factory/reports/bombadil-trace.bin}"
+BOMBADIL_SKIP_SCREENSHOTS="${BOMBADIL_SKIP_SCREENSHOTS:-0}"
 COLLAB_DEV_TOKEN="${COLLAB_DEV_TOKEN:-ffs-bombadil-alice}"
 COLLAB_DEV_PEER_TOKEN="${COLLAB_DEV_PEER_TOKEN:-ffs-bombadil-bob}"
 COLLAB_DB="$(mktemp -t ffs-collab.XXXXXX).db"
 
 if curl -sSf http://127.0.0.1:8787/health >/dev/null 2>&1; then
   echo "Port 8787 is already serving; Bombadil needs a fresh collab-server" >&2
+  exit 1
+fi
+if curl -sSf http://127.0.0.1:4173 >/dev/null 2>&1; then
+  echo "Port 4173 is already serving; Bombadil needs a fresh Vite preview server" >&2
   exit 1
 fi
 
@@ -70,7 +77,7 @@ BOMBADIL_ARGS=(
   --headless
   --exit-on-violation
   --time-limit "$BOMBADIL_TIME_LIMIT"
-  --output-path factory/reports/bombadil-trace.bin
+  --output-path "$BOMBADIL_TRACE_PATH"
   --output-path-overwrite
 )
 
@@ -81,7 +88,11 @@ fi
 
 ./node_modules/.bin/bombadil "${BOMBADIL_ARGS[@]}" \
   http://127.0.0.1:4173 \
-  web/tests/bombadil/canvas.spec.ts
+  "$BOMBADIL_SPEC"
+
+if [ "$BOMBADIL_SKIP_SCREENSHOTS" = "1" ]; then
+  exit 0
+fi
 
 CHROME_BIN="${CHROME_BIN:-}"
 if [ -z "$CHROME_BIN" ]; then

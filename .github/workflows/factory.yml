@@ -12,11 +12,27 @@ on:
 jobs:
   factory-verify:
     runs-on: ubuntu-latest
+    env:
+      FACTORY_REQUIRE_TLC: "1"
+      TLA2TOOLS_JAR: ${{ github.workspace }}/.tlc/tla2tools.jar
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run Software Factory boundary & feature-map checks
-        run: python3 scripts/factory_check.py
+      - name: Setup Java for TLC
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download TLA+ tools
+        run: |
+          mkdir -p .tlc
+          curl -fsSL -o .tlc/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+
+      - name: Run Software Factory unit tests, boundary, feature-map & TLC checks
+        run: |
+          python3 -m unittest discover -s scripts/tests
+          python3 scripts/factory_check.py
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -98,13 +114,28 @@ jobs:
 
       - name: Deep property-based & DST fuzzing
         env:
-          PROPTEST_CASES: "2000"
+          PROPTEST_CASES: "20000"
         run: cargo test -p verify-harness
 
-      - name: Extended Bombadil UI property fuzzing (45s)
+      - name: Extended Bombadil UI property fuzzing (5m)
         env:
-          BOMBADIL_TIME_LIMIT: "45s"
+          BOMBADIL_TIME_LIMIT: "300s"
         run: bash scripts/run_bombadil_smoke.sh
+
+      - name: Setup Java for TLC
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Deep TLC model check (crdt_sync.deep.cfg)
+        env:
+          FACTORY_REQUIRE_TLC: "1"
+          FACTORY_TLC_DEEP: "1"
+        run: |
+          mkdir -p .tlc
+          curl -fsSL -o .tlc/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          TLA2TOOLS_JAR="$PWD/.tlc/tla2tools.jar" python3 scripts/factory_check.py
 
       - name: Upload extended fuzzing artifacts
         if: always()

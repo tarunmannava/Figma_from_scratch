@@ -662,6 +662,49 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 046 — Factory Audit: Proof-Linked Criteria, Scope Gate, Escaped Defects
+- **Status**: Verified; `make check` passed.
+- **Goal**: The Critic never failed a task (no `critic_failed` in 29 commits), and T026 was marked done with a Bombadil criterion that no test asserts.
+- **Verification Run**:
+  - `python3 scripts/factory_check.py` plus negative cases: out-of-scope diff on an `in_progress` task, two active tasks, plain-string criterion on an open task, missing proof symbol on `done`, unknown proof file, self-referencing `escaped_from` — each fails; an in-scope diff passes.
+- **What Verification Caught / Observed**:
+  - `hotfixes` were never validated; `files_scope` was never compared to the diff; T029 fixed a user bug without adding a regression test.
+- **How We Improved**:
+  - Open tasks need `{"criterion", "proof": "path::test_symbol"}`; `done` proofs must resolve. `in_progress` diffs must stay inside `files_scope`. `escaped_from` counts escaped defects in `latest.md`. Critic is independent and fail-by-default. Queued T030 (escaped from T026) and T031 (T029 regression).
+
+---
+
+## Entry 047 — Shift Budget to Verification: Red/Green Proofs & Real TLC
+- **Status**: Verified; `make check` passed with `FACTORY_REQUIRE_TLC=1`.
+- **Goal**: Spend more on proving changes than writing them; a passing test that would also pass without the change proves nothing, and `crdt_sync.tla` was only grep-checked (`ts \in Nat` was unbounded, no `.cfg`).
+- **Verification Run**:
+  - `make prove` on a scratch task: real proof red=fail/green=pass and accepted; vacuous `assert_eq!(1, 1)` proof red=pass and rejected; `done` without a record rejected.
+  - TLC: fast model 4.6s, deep model 16M distinct states in 3m33s, no violations. Mutant `EffectiveParent` without cycle-breaking: `AcyclicParents is violated` immediately.
+- **What Verification Caught / Observed**:
+  - The TLA+ spec could never have been model-checked as written.
+- **How We Improved**:
+  - `scripts/prove_task.py` reverts implementation files, runs each proof (must fail), restores (must pass), writes `factory/proofs/<id>.json`; `done` requires it. Bounded stamps with `MaxStamp`; `crdt_sync.cfg` runs per change, `crdt_sync.deep.cfg` nightly. CI requires TLC; nightly raises proptest to 20k cases and Bombadil to 5 minutes.
+
+---
+
+## Entry 048 — Harden Proof Runner, Live Bombadil Assertions & Factory Unit Tests
+- **Status**: Factory checks, unit tests, TLC, Rust/WASM/Web gates pass; Bombadil smoke gate now fails on 3 newly-live escaped defects queued as `T032`, `T033`, and `T034`.
+- **Goal**: Close six Critic defects in `scripts/prove_task.py` and `scripts/factory_check.py`, make Bombadil custom-action `throw new Error(...)` assertions fail runs via `console.error`, and add a committed `unittest` suite for the factory scripts.
+- **Verification Run**:
+  - `python3 -m py_compile scripts/*.py scripts/tests/*.py`, `python3 -m unittest discover -s scripts/tests` (14 tests in 0.007s), `python3 scripts/factory_check.py` with `FACTORY_REQUIRE_TLC=1`.
+  - Injection experiment (`throw new Error("critic-injected failure")` in `composeScreenGesture`): both `run_bombadil_smoke.sh` (exit 2) and `prove_task.run_proof(..., 'RED')` (`fail`) now fail via `noConsoleErrors`.
+  - 3 normal `run_bombadil_smoke.sh` runs + focused runs on all gestures: `zoomControlsGesture`, `collabConnectProbe`, `createFrameGesture`, `createTextGesture`, and `fillStrokeGesture` pass; `composeScreenGesture` fails with `Padding control must be visible` (runs 1–2 + focused) and `undoRedoGesture` fails with `Expected Undo button to revert drag` (run 3 + focused).
+  - Full `make check` with `FACTORY_REQUIRE_TLC=1`.
+- **What Verification Caught / Observed**:
+  - Bombadil silently swallowed thrown errors inside `registerCustomAction` handlers, making all 38 `throw new Error(...)` checks in `canvas.spec.ts` no-ops until routed through `console.error`.
+  - Making those assertions live exposed 3 real escaped defects: deterministic failures in `composeScreenGesture` (`Padding control must be visible`) and `undoRedoGesture` (`Expected Undo button to revert drag`), plus a state-dependent failure in `createTextGesture` (`Layers must show the new Text node`).
+- **How We Improved**:
+  - `prove_task.py` substitutes `#[cfg(test)] mod <ident> { ... }` blocks into `HEAD` for same-file Rust proofs, classifies exact `cargo test` matches as `pass`/`fail`/`not_run`/`ambiguous`, runs focused Bombadil specs verified via `bombadil trace --json`, builds once per phase with `finally` artifact rebuild and mode-preserving restore, and writes `file_hashes` only on success.
+  - `canvas.spec.ts` routes all 13 custom actions through `checkedAction` (`console.error` on throw), enforced by `factory_check.py`; `factory_check.py` verifies symbol definitions, `task` id, sha256 hashes (including deleted files), duplicate task ids, and active-only proof scope.
+  - Added `scripts/tests/test_factory.py` wired into `Makefile`, `.githooks/pre-push`, and CI (`curl -fsSL`); queued `T032`, `T033` (`escaped_from: T009`), and `T034` in `factory/BACKLOG.json`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>
