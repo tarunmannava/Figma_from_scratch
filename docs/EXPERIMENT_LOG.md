@@ -731,6 +731,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 051 — Sprint 8 Retrospective
+- **Status**: Backlog rescoped; `VISION.md` changes proposed, awaiting human approval.
+- **Goal**: Review Sprint 8 (T026–T029) and the verification pivot (Entries 046–050).
+- **Verification Run**:
+  - Escaped-defect ledger: T030 (from T026), T033 (from T029); origins of T032/T034 unknown. 38 Bombadil assertions were dead until Entry 048.
+  - Critic failure pattern: zero failures in 29 commits before the pivot; the factory change itself then failed independent (cross-model) review twice before passing.
+- **What Verification Caught / Observed**:
+  - Recurring root cause: test gestures drift from product behaviour (synthetic events without `buttons`, hardcoded coordinates) and then pass vacuously.
+  - Pruning done tasks would erase the escaped-defect metric, which is computed from the backlog.
+- **How We Improved**:
+  - Sprint 9 is verification debt before Phase 4: T032, T034 (make the live checks pass for the right reason), T035 (encode the stale-drag lesson as a checker rule plus a Python proof runner), then T030, T031. Done hotfixes with `escaped_from` are kept as the ledger. Phase 4 work and the TLA+ convergence redesign (T036) move to Sprint 10 candidates.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

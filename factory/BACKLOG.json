@@ -1,85 +1,69 @@
 {
   "version": 1,
-  "active_sprint": "Sprint 8 — Close the Catch-Up Seam, Text & Zoom Fidelity",
+  "active_sprint": "Sprint 9 — Verification Debt: make every live check pass for the right reason",
   "max_critic_retries": 3,
-  "tasks_since_retro": 5,
+  "tasks_since_retro": 0,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
-      "id": "T027",
-      "feature_id": "F2.1",
-      "title": "Snapshot-aware catch-up after compaction",
-      "status": "done",
-      "retry_count": 0,
-      "files_scope": [
-        "crates/collab-server/src/main.rs",
-        "crates/collab-server/src/store.rs",
-        "crates/canvas-wasm/src/lib.rs",
-        "web/src/bridge/engine.ts",
-        "web/src/bridge/sync.ts",
-        "web/tests/contract/sync_contract.mjs"
-      ],
-      "acceptance_criteria": [
-        "After the server compacts, a reconnecting client that missed pre-snapshot ops still reaches the server state_hash",
-        "Visible SaveStatus returns to Saved after compacted catch-up when no local edits remain",
-        "sync_contract proves compacted catch-up converges and the server op log stays pruned"
-      ]
-    },
-    {
-      "id": "T026",
+      "id": "T032",
       "feature_id": "F3.1",
-      "title": "Wrapped text drives node height in stack/row layout",
-      "status": "done",
+      "title": "Fix composeScreenGesture failure: Padding control must be visible",
+      "status": "todo",
       "retry_count": 0,
       "files_scope": [
-        "crates/canvas-core/src/scene.rs",
-        "web/src/renderer/canvas2d.ts",
         "web/src/ui/app.ts",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
-        "A wrapped Text node grows its box so visible text does not overlap the next stacked sibling",
-        "Bombadil composeScreenGesture sees the visible wrapped text inside its frame"
+        {
+          "criterion": "Bombadil composeScreenGesture sees a visible Padding control (offsetWidth > 0) after selecting the Screen frame and clicking Row layout",
+          "proof": "web/tests/bombadil/canvas.spec.ts::composeScreenGesture"
+        }
       ]
     },
     {
-      "id": "T028",
-      "feature_id": "F0.5",
-      "title": "Zoom-to-fit and 100% reset are visible controls",
-      "status": "done",
+      "id": "T034",
+      "feature_id": "F3.1",
+      "title": "Fix intermittent createTextGesture failure: Layers must show the new Text node",
+      "status": "todo",
       "retry_count": 0,
       "files_scope": [
-        "web/index.html",
         "web/src/ui/app.ts",
-        "web/src/ui/workbench.css",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
-        "Visible Fit and 100% buttons render with offsetWidth > 0 next to the zoom readout",
-        "Fit frames all canvas nodes in the viewport and 100% restores the zoom readout to 100%",
-        "Bombadil sees the visible Fit and 100% controls with offsetWidth > 0"
+        {
+          "criterion": "Bombadil createTextGesture clicking the visible + Text toolbar button always shows the new Text node in Layers",
+          "proof": "web/tests/bombadil/canvas.spec.ts::createTextGesture"
+        }
       ]
-    }
-  ],
-  "next_sprint": {
-    "name": "Sprint 9 — Phase 4: Vector Paths, Renderer Batching & Release Fuzzing (candidates, detail at next retrospective)",
-    "tasks": []
-  },
-  "hotfixes": [
+    },
     {
-      "id": "T029",
-      "feature_id": "F1.2",
-      "title": "Dragging a selected frame moves it and its children, even when zoomed in",
-      "status": "done",
+      "id": "T035",
+      "feature_id": "F0.5",
+      "title": "Turn the stale-drag lesson into a check: Bombadil pointer events must declare buttons",
+      "status": "todo",
       "retry_count": 0,
       "files_scope": [
-        "web/src/ui/app.ts",
+        "scripts/factory_check.py",
+        "scripts/prove_task.py",
+        "scripts/tests/test_factory.py",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
-        "With a Frame selected in Layers, dragging inside it at high zoom moves the frame and its children together",
-        "Dragging a frame by its title area above the frame also moves it",
-        "Bombadil still passes its canvas gestures with visible controls"
+        {
+          "criterion": "make prove runs a scripts/tests/*.py proof as exactly one named unittest (zero or multiple matches are not_run)",
+          "proof": "scripts/tests/test_factory.py::test_python_proof_runs_exact_unittest"
+        },
+        {
+          "criterion": "factory_check fails when a Bombadil spec builds a pointerdown or pointermove PointerEvent without an explicit buttons field",
+          "proof": "scripts/tests/test_factory.py::test_bombadil_pointer_events_declare_buttons"
+        },
+        {
+          "criterion": "dragOnCanvas drags with buttons: 1 and asserts the visible inspector geometry of the dragged node changed",
+          "proof": "web/tests/bombadil/canvas.spec.ts::dragOnCanvas"
+        }
       ]
     },
     {
@@ -122,24 +106,18 @@
           "proof": "web/tests/bombadil/canvas.spec.ts::frameDragAtZoomGesture"
         }
       ]
-    },
-    {
-      "id": "T032",
-      "feature_id": "F3.1",
-      "title": "Fix composeScreenGesture failure: Padding control must be visible",
-      "status": "todo",
-      "retry_count": 0,
-      "files_scope": [
-        "web/src/ui/app.ts",
-        "web/tests/bombadil/canvas.spec.ts"
-      ],
-      "acceptance_criteria": [
-        {
-          "criterion": "Bombadil composeScreenGesture sees a visible Padding control (offsetWidth > 0) after selecting the Screen frame and clicking Row layout",
-          "proof": "web/tests/bombadil/canvas.spec.ts::composeScreenGesture"
-        }
-      ]
-    },
+    }
+  ],
+  "next_sprint": {
+    "name": "Sprint 10 — Phase 4: Vector Paths, Renderer Batching & Release Fuzzing (candidates, detail at next retrospective)",
+    "tasks": [],
+    "candidates": [
+      "T036: crdt_sync.tla models (stamp, client) tie-breaking like canvas-core and asserts rawParent/EffectiveMap convergence; replace tautological EventualConvergence; needs a TLC proof runner in make prove",
+      "Release fuzzing opens hotfix tasks with escaped_from set automatically",
+      "Split web/src/ui/app.ts (about 1,600 lines) along feature_map boundaries"
+    ]
+  },
+  "hotfixes": [
     {
       "id": "T033",
       "feature_id": "F2.2",
@@ -155,23 +133,6 @@
         {
           "criterion": "Bombadil undoRedoGesture dispatches a realistic buttons: 1 drag on the newly created rectangle, asserts it moved, and verifies the visible Undo and Redo buttons revert and reapply the drag on the same selected node in the visible inspector",
           "proof": "web/tests/bombadil/canvas.spec.ts::undoRedoGesture"
-        }
-      ]
-    },
-    {
-      "id": "T034",
-      "feature_id": "F3.1",
-      "title": "Fix intermittent createTextGesture failure: Layers must show the new Text node",
-      "status": "todo",
-      "retry_count": 0,
-      "files_scope": [
-        "web/src/ui/app.ts",
-        "web/tests/bombadil/canvas.spec.ts"
-      ],
-      "acceptance_criteria": [
-        {
-          "criterion": "Bombadil createTextGesture clicking the visible + Text toolbar button always shows the new Text node in Layers",
-          "proof": "web/tests/bombadil/canvas.spec.ts::createTextGesture"
         }
       ]
     }
