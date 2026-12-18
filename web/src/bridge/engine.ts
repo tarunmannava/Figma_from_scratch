@@ -64,6 +64,17 @@ export class CanvasBridge {
     return JSON.parse(raw) as NodeId | null;
   }
 
+  public screenToWorld(camera: Camera, screenX: number, screenY: number): { x: number; y: number } {
+    const raw = this.engine.screen_to_world_json(
+      camera.panX,
+      camera.panY,
+      camera.zoom,
+      screenX,
+      screenY,
+    );
+    return JSON.parse(raw) as { x: number; y: number };
+  }
+
   public snapshot(): EngineSnapshot {
     const rawNodes = this.engine.visible_nodes_json();
     const rawProjects = this.engine.list_projects_json();

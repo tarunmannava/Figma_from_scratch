@@ -14,9 +14,39 @@ const cycleProject = registerCustomAction("cycleProject", async (document) => {
   sel.dispatchEvent(new Event("change", { bubbles: true }));
 });
 
+const dragOnCanvas = registerCustomAction("dragOnCanvas", async (document, window) => {
+  const canvas = document.getElementById("viewport");
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const startX = rect.left + 130;
+  const startY = rect.top + 130;
+  canvas.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      clientX: startX,
+      clientY: startY,
+    }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointermove", {
+      bubbles: true,
+      clientX: startX + 35,
+      clientY: startY + 25,
+    }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointerup", {
+      bubbles: true,
+      clientX: startX + 35,
+      clientY: startY + 25,
+    }),
+  );
+});
+
 export const actions = weighted([
-  [8, defaultActions],
+  [7, defaultActions],
   [2, cycleProject()],
+  [2, dragOnCanvas()],
 ]);
 
 const workbenchState = extract((state) => {
@@ -51,8 +81,9 @@ const projectView = extract((state) => {
   const activeId = sel instanceof HTMLSelectElement ? sel.value : "";
   const optionCount = sel instanceof HTMLSelectElement ? sel.options.length : 0;
   const layerCount = state.document.querySelectorAll("#layers-list li").length;
+  const selectedCount = state.document.querySelectorAll("#layers-list .is-selected").length;
   const inspectorText = state.document.getElementById("inspector-content")?.textContent ?? "";
-  return { activeId, optionCount, layerCount, inspectorText };
+  return { activeId, optionCount, layerCount, selectedCount, inspectorText };
 });
 
 export const workbenchMountsWithWasm = eventually(() => {
@@ -113,9 +144,15 @@ export const emptyProjectIsAlwaysSaved = always(() => {
 });
 
 export const layersAndInspectorSync = always(() => {
-  const { layerCount, inspectorText } = projectView.current;
-  if (layerCount === 0) {
-    return true;
+  const { selectedCount, inspectorText } = projectView.current;
+  if (selectedCount === 0) {
+    return inspectorText.includes("Select a layer") || inspectorText === "";
   }
-  return inspectorText.includes("X") && inspectorText.includes("W");
+  return (
+    selectedCount === 1 &&
+    inspectorText.includes("X") &&
+    inspectorText.includes("W") &&
+    !inspectorText.includes("NaN") &&
+    !inspectorText.includes("Infinity")
+  );
 });

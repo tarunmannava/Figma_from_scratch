@@ -110,6 +110,23 @@ impl CanvasEngine {
         serde_json::to_string(&nodes).map_err(|e| format!("snapshot serialization failed: {e}"))
     }
 
+    /// Host-testable screen-to-world coordinate projection.
+    ///
+    /// # Errors
+    /// Returns an error if serialization fails.
+    pub fn screen_to_world_str(
+        &self,
+        pan_x: f64,
+        pan_y: f64,
+        zoom: f64,
+        screen_x: f64,
+        screen_y: f64,
+    ) -> Result<String, String> {
+        let cam = Camera { pan_x, pan_y, zoom };
+        let world = cam.screen_to_world(Vec2::new(screen_x, screen_y));
+        serde_json::to_string(&world).map_err(|e| format!("vec2 serialization failed: {e}"))
+    }
+
     /// Host-testable screen-space hit-test helper for the active project.
     ///
     /// # Errors
@@ -260,6 +277,22 @@ impl CanvasEngine {
             |_| "0000000000000000".to_string(),
             |e| format!("{:016x}", e.doc.state_hash()),
         )
+    }
+
+    /// Converts screen coordinates to world coordinates as JSON `{ x, y }`.
+    ///
+    /// # Errors
+    /// Returns a JS string error if serialization fails.
+    pub fn screen_to_world_json(
+        &self,
+        pan_x: f64,
+        pan_y: f64,
+        zoom: f64,
+        screen_x: f64,
+        screen_y: f64,
+    ) -> Result<String, JsValue> {
+        self.screen_to_world_str(pan_x, pan_y, zoom, screen_x, screen_y)
+            .map_err(|e| JsValue::from_str(&e))
     }
 
     /// Performs a world-space hit test at `(screen_x, screen_y)` using camera parameters.

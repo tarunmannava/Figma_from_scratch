@@ -36,6 +36,24 @@ assert.deepEqual(visible[0].bounds, { x: 20, y: 40, width: 120, height: 80 });
 const hit = JSON.parse(engineB.hit_test_screen_json(0, 0, 1, 50, 60));
 assert.deepEqual(hit, { client: 1, seq: 1 });
 
+const worldPt = JSON.parse(engineB.screen_to_world_json(10, 20, 2, 100, 120));
+assert.deepEqual(worldPt, { x: 60, y: 80 });
+
+// MoveNode & ResizeNode via WASM
+const hashBeforeMove = engineA.state_hash_hex();
+engineA.dispatch_command_json(
+  JSON.stringify({ MoveNode: { id: { client: 1, seq: 1 }, x: 95, y: 115 } }),
+);
+assert.notEqual(engineA.state_hash_hex(), hashBeforeMove);
+
+const hashBeforeResize = engineA.state_hash_hex();
+engineA.dispatch_command_json(
+  JSON.stringify({ ResizeNode: { id: { client: 1, seq: 1 }, width: 200, height: 150 } }),
+);
+assert.notEqual(engineA.state_hash_hex(), hashBeforeResize);
+const movedVisible = JSON.parse(engineA.visible_nodes_json());
+assert.deepEqual(movedVisible[0].bounds, { x: 95, y: 115, width: 200, height: 150 });
+
 // Multi-project & SaveStatus contract verification
 const activeP1 = JSON.parse(engineA.active_project_json());
 assert.equal(activeP1.id, "proj-1");

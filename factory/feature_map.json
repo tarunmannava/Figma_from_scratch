@@ -180,12 +180,31 @@
       "day_range": [6, 11],
       "title": "Spatial R-Tree / Grid Index, Selection, Marquee & Transform Gizmos",
       "owner": "crates/canvas-core",
-      "status": "planned",
-      "paths": [],
-      "test_paths": [],
-      "test_commands": [],
-      "required_symbols": [],
-      "verification_gates": ["unit_tests", "proptest"]
+      "status": "scaffolded",
+      "paths": [
+        "crates/canvas-core/src/geometry.rs",
+        "crates/canvas-core/src/ops.rs",
+        "crates/canvas-core/src/scene.rs",
+        "web/src/renderer/canvas2d.ts",
+        "web/src/ui/app.ts"
+      ],
+      "test_paths": [
+        "crates/canvas-core/src/lib.rs",
+        "web/tests/contract/wasm_contract.mjs",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "test_commands": [
+        "cargo test -p canvas-core",
+        "npm --prefix web run lint",
+        "npm --prefix web run typecheck",
+        "bash scripts/run_bombadil_smoke.sh"
+      ],
+      "required_symbols": [
+        "pub fn hit_test",
+        "pub fn screen_to_world",
+        "dragOnCanvas"
+      ],
+      "verification_gates": ["unit_tests", "proptest", "bombadil_ui"]
     },
     {
       "id": "F1.3",

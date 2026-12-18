@@ -1,96 +1,78 @@
 {
   "version": 1,
-  "active_sprint": "Phase 1 — Multi-Project Foundation & Interactive Canvas",
+  "active_sprint": "Sprint 2 — Live Server Sync, Scene Tree, & Undo/Redo",
   "max_critic_retries": 3,
-  "tasks_since_retro": 4,
+  "tasks_since_retro": 0,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
-      "id": "T001",
-      "feature_id": "F1.3",
-      "title": "Core multi-project registry, ProjectId validation, & SaveStatus state machine",
-      "status": "done",
+      "id": "T006",
+      "feature_id": "F2.1",
+      "title": "Connect web CanvasBridge to collab-server REST/WS APIs & server-backed SaveStatus",
+      "status": "todo",
       "retry_count": 0,
       "files_scope": [
-        "crates/canvas-core/src/ids.rs",
-        "crates/canvas-core/src/ops.rs",
-        "crates/canvas-core/src/project.rs",
-        "crates/verify-harness/src/lib.rs"
-      ],
-      "acceptance_criteria": [
-        "ProjectId::parse rejects empty, >64 chars, '/', '..', and whitespace",
-        "Cross-project envelopes return CoreError::ProjectMismatch",
-        "proptest proves Project A mutations never alter Project B state_hash or SaveStatus"
-      ]
-    },
-    {
-      "id": "T002",
-      "feature_id": "F1.3",
-      "title": "Embedded SQLite ProjectStore, forward migration 0001_init.sql, & replay proof",
-      "status": "done",
-      "retry_count": 0,
-      "files_scope": [
-        "crates/collab-server/migrations/0001_init.sql",
-        "crates/collab-server/src/store.rs",
-        "crates/collab-server/src/lib.rs"
-      ],
-      "acceptance_criteria": [
-        "Parameterized SQL queries only (no dynamic SQL formatting)",
-        "Close and reopen SQLite DB replays snapshot + tail ops to exact live state_hash",
-        "Duplicate OpIds are idempotent via UNIQUE constraint"
-      ]
-    },
-    {
-      "id": "T003",
-      "feature_id": "F1.3",
-      "title": "Project-scoped versioned REST/WS APIs, auth/role enforcement, & adversarial tests",
-      "status": "done",
-      "retry_count": 0,
-      "files_scope": [
-        "crates/collab-server/src/main.rs",
-        "crates/collab-server/src/lib.rs",
-        "crates/collab-server/src/auth.rs"
-      ],
-      "acceptance_criteria": [
-        "Routes scoped to /api/v1/projects, /api/v1/projects/:id, /api/v1/projects/:id/snapshots, and /ws/v1/projects/:id",
-        "Server derives ClientId/UserId from auth token and rejects client_id spoofing",
-        "Viewer role cannot submit ops; >64 KiB frames rejected cleanly",
-        "Adversarial tests prove unauthenticated, cross-project, viewer-write, and spoofed-client calls fail without changing state_hash"
-      ]
-    },
-    {
-      "id": "T004",
-      "feature_id": "F1.3",
-      "title": "Multi-project switcher & per-project SaveStatus badge in WASM + Web + Bombadil",
-      "status": "done",
-      "retry_count": 0,
-      "files_scope": [
-        "crates/canvas-wasm/src/lib.rs",
         "web/src/bridge/protocol.ts",
         "web/src/bridge/engine.ts",
+        "web/src/bridge/sync.ts",
         "web/src/ui/app.ts",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
-        "Users can create/switch between multiple projects with independent node lists and SaveStatus badges",
-        "Bombadil property invariant proves switching projects never leaks nodes or corrupts SaveStatus"
+        "Web client authenticates with session token, creates/loads projects via /api/v1/projects, and streams ops over /ws/v1/projects/:id",
+        "SaveStatus transitions Saving -> Saved only on server ack_hash match and falls back to SaveError on disconnect",
+        "Adversarial/integration test proves two browser clients converge on same project while a second project stays isolated"
       ]
     },
     {
-      "id": "T005",
-      "feature_id": "F1.2",
-      "title": "Drag-to-move and resize selected shapes on canvas via typed Commands",
+      "id": "T007",
+      "feature_id": "F1.1",
+      "title": "Hierarchical parent/child scene tree, fractional z-order, & cycle-free reparenting",
       "status": "todo",
       "retry_count": 0,
       "files_scope": [
+        "crates/canvas-core/src/scene.rs",
         "crates/canvas-core/src/ops.rs",
-        "web/src/ui/app.ts",
+        "crates/verify-harness/src/lib.rs",
+        "spec/formal/crdt_sync.tla"
+      ],
+      "acceptance_criteria": [
+        "ReparentNode op supports moving nodes into Frames with deterministic fractional order",
+        "proptest and DST prove concurrent reparenting never introduces parent cycles across any op arrival order"
+      ]
+    },
+    {
+      "id": "T008",
+      "feature_id": "F2.1",
+      "title": "Ephemeral collaborator cursors & selection presence (separate from op-log)",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/collab-server/src/main.rs",
+        "web/src/bridge/sync.ts",
         "web/src/renderer/canvas2d.ts",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
-        "Dragging a selected shape updates coordinates through MoveNode Command in canvas-core",
-        "Inspector X/Y/W/H updates live and state_hash changes deterministically"
+        "Cursor broadcasts never write to SQLite project_ops or mark project UnsavedChanges",
+        "Server test proves Viewer can send cursor awareness or is restricted cleanly without mutating state_hash"
+      ]
+    },
+    {
+      "id": "T009",
+      "feature_id": "F2.2",
+      "title": "Transaction-grouped per-user Undo/Redo (Cmd+Z) with compensating inverse ops",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/canvas-core/src/ops.rs",
+        "crates/verify-harness/src/lib.rs",
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "Dragging a shape groups pointermove edits into one undoable gesture",
+        "Undo only reverts local client's edits without clobbering concurrent remote client edits"
       ]
     }
   ]

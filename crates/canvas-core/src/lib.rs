@@ -48,6 +48,16 @@ mod tests {
         assert!(moved.is_ok());
         assert_eq!(doc.scene.hit_test(Vec2::new(50.0, 40.0)), None);
         assert_eq!(doc.scene.hit_test(Vec2::new(220.0, 220.0)), Some(node_id));
+
+        let hash_before_resize = doc.state_hash();
+        let resized = doc.dispatch(&Command::ResizeNode {
+            id: node_id,
+            width: 160.0,
+            height: 120.0,
+        });
+        assert!(resized.is_ok());
+        assert_ne!(doc.state_hash(), hash_before_resize);
+        assert_eq!(doc.scene.hit_test(Vec2::new(350.0, 310.0)), Some(node_id));
     }
 
     #[test]

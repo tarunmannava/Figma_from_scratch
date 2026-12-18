@@ -163,6 +163,23 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 013 — `T005` (`F1.2`) + Sprint 1 Retrospective
+- **Status**: Ready to commit & push
+- **Goal**: Implement interactive canvas drag-to-move (`MoveNode`), bottom-right resize handle (`ResizeNode`), and `screen_to_world` projection in WASM + Web + Bombadil, then run the Sprint 1 Retrospective (`5/5` tasks complete).
+- **Verification Run**:
+  - `cargo test -p canvas-core` (`4/4`, including `MoveNode` + `ResizeNode` hash/hit-test checks)
+  - `node web/tests/contract/wasm_contract.mjs` (verifies `screen_to_world_json`, `MoveNode`, `ResizeNode` against `.wasm`)
+  - `bash scripts/run_bombadil_smoke.sh` (custom `dragOnCanvas()`, `cycleProject()`, 0 violations)
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `eslint .`, `tsc --noEmit`, `vite build`, `factory_check.py --run-gates`)
+- **What Verification Caught & How We Improved**:
+  1. **TS DOM global vs. `window` property**: `tsc --noEmit` rejected `window.PointerEvent` inside `web/tests/bombadil/canvas.spec.ts`. *Improvement*: switched to global `new PointerEvent(...)`.
+  2. **Outdated Bombadil invariant caught live**: Bombadil caught a violation on `layersAndInspectorSync` at `00:04.100` because `T005` introduced click-empty-canvas deselection (`"Select a layer"` when `layerCount > 0`), making the old `layerCount > 0 => inspector has X/W` invariant stale. *Improvement*: updated `layersAndInspectorSync` to assert exact 1-to-1 sync between `#layers-list .is-selected` count (`0` vs `1`) and `#inspector-content`.
+- **Sprint 1 Retrospective (`T001`–`T005` Done)**:
+  - **What worked**: Software factory gates caught a silent `state_hash()` serialization bug (`T001`), ESLint flat-config overrides, `clippy` pedantic casts, and stale UI invariants before any bad commit landed.
+  - **What to improve in Sprint 2**: `web/` currently executes `Save` locally in WASM rather than against `collab-server`; Sprint 2 prioritizes wiring live REST/WS sync (`T006`), hierarchical frames/reparenting (`T007`), ephemeral cursors (`T008`), and gesture-grouped undo/redo (`T009`). `VISION.md` invariants remain valid with 0 changes needed.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

@@ -26,11 +26,22 @@ export function mountCanvasApp(bridge: CanvasBridge, dom: WorkbenchDom): void {
   const selectedIds = new Map<string, NodeId | null>();
   const zCounters = new Map<string, number>();
 
+  type DragState =
+    | { mode: "idle" }
+    | { mode: "panning"; lastClientX: number; lastClientY: number }
+    | {
+        mode: "moving" | "resizing";
+        nodeId: NodeId;
+        startWorldX: number;
+        startWorldY: number;
+        origX: number;
+        origY: number;
+        origW: number;
+        origH: number;
+      };
+
   let nextProjectNum = 2;
-  let isPanning = false;
-  let didDrag = false;
-  let lastX = 0;
-  let lastY = 0;
+  let drag: DragState = { mode: "idle" };
 
   const getCamera = (pid: string): Camera => {
     const existing = cameras.get(pid);
@@ -133,39 +144,110 @@ export function mountCanvasApp(bridge: CanvasBridge, dom: WorkbenchDom): void {
   });
 
   dom.canvas.addEventListener("pointerdown", (e) => {
-    isPanning = true;
-    didDrag = false;
-    lastX = e.clientX;
-    lastY = e.clientY;
-  });
-
-  window.addEventListener("pointermove", (e) => {
-    if (!isPanning) return;
-    const dx = e.clientX - lastX;
-    const dy = e.clientY - lastY;
-    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-      didDrag = true;
-    }
-    lastX = e.clientX;
-    lastY = e.clientY;
-    const pid = bridge.snapshot().activeProject.id;
+    const rect = dom.canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const snap = bridge.snapshot();
+    const pid = snap.activeProject.id;
     const camera = getCamera(pid);
-    camera.panX -= dx / camera.zoom;
-    camera.panY -= dy / camera.zoom;
+    const world = bridge.screenToWorld(camera, sx, sy);
+
+    const curSelectedId = selectedIds.get(pid) ?? null;
+    const selectedNode = curSelectedId
+      ? snap.nodes.find(
+          (n) => n.id.client === curSelectedId.client && n.id.seq === curSelectedId.seq,
+        )
+      : undefined;
+
+    if (selectedNode) {
+      const handleRadius = 8 / camera.zoom;
+      const hx = selectedNode.bounds.x + selectedNode.bounds.width;
+      const hy = selectedNode.bounds.y + selectedNode.bounds.height;
+      if (Math.abs(world.x - hx) <= handleRadius && Math.abs(world.y - hy) <= handleRadius) {
+        drag = {
+          mode: "resizing",
+          nodeId: selectedNode.id,
+          startWorldX: world.x,
+          startWorldY: world.y,
+          origX: selectedNode.bounds.x,
+          origY: selectedNode.bounds.y,
+          origW: selectedNode.bounds.width,
+          origH: selectedNode.bounds.height,
+        };
+        return;
+      }
+    }
+
+    const hitId = bridge.hitTestScreen(camera, sx, sy);
+    const hitNode = hitId
+      ? snap.nodes.find((n) => n.id.client === hitId.client && n.id.seq === hitId.seq)
+      : undefined;
+
+    if (hitNode) {
+      selectedIds.set(pid, hitNode.id);
+      drag = {
+        mode: "moving",
+        nodeId: hitNode.id,
+        startWorldX: world.x,
+        startWorldY: world.y,
+        origX: hitNode.bounds.x,
+        origY: hitNode.bounds.y,
+        origW: hitNode.bounds.width,
+        origH: hitNode.bounds.height,
+      };
+      redraw();
+      return;
+    }
+
+    selectedIds.set(pid, null);
+    drag = { mode: "panning", lastClientX: e.clientX, lastClientY: e.clientY };
     redraw();
   });
 
-  window.addEventListener("pointerup", (e) => {
-    if (!isPanning) return;
-    isPanning = false;
-    if (!didDrag && e.target === dom.canvas) {
-      const rect = dom.canvas.getBoundingClientRect();
-      const pid = bridge.snapshot().activeProject.id;
-      const camera = getCamera(pid);
-      const hit = bridge.hitTestScreen(camera, e.clientX - rect.left, e.clientY - rect.top);
-      selectedIds.set(pid, hit);
+  window.addEventListener("pointermove", (e) => {
+    if (drag.mode === "idle") return;
+    const pid = bridge.snapshot().activeProject.id;
+    const camera = getCamera(pid);
+
+    if (drag.mode === "panning") {
+      const dx = e.clientX - drag.lastClientX;
+      const dy = e.clientY - drag.lastClientY;
+      drag.lastClientX = e.clientX;
+      drag.lastClientY = e.clientY;
+      camera.panX -= dx / camera.zoom;
+      camera.panY -= dy / camera.zoom;
+      redraw();
+      return;
+    }
+
+    const rect = dom.canvas.getBoundingClientRect();
+    const world = bridge.screenToWorld(camera, e.clientX - rect.left, e.clientY - rect.top);
+    const dwx = world.x - drag.startWorldX;
+    const dwy = world.y - drag.startWorldY;
+
+    if (drag.mode === "moving") {
+      bridge.dispatch({
+        MoveNode: {
+          id: drag.nodeId,
+          x: Math.round(drag.origX + dwx),
+          y: Math.round(drag.origY + dwy),
+        },
+      });
+      redraw();
+    } else if (drag.mode === "resizing") {
+      bridge.dispatch({
+        ResizeNode: {
+          id: drag.nodeId,
+          width: Math.max(8, Math.round(drag.origW + dwx)),
+          height: Math.max(8, Math.round(drag.origH + dwy)),
+        },
+      });
       redraw();
     }
+  });
+
+  window.addEventListener("pointerup", () => {
+    drag = { mode: "idle" };
   });
 
   dom.canvas.addEventListener(

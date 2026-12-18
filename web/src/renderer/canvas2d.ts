@@ -40,9 +40,25 @@ export function renderScene(
     }
 
     if (isSelected) {
+      const pad = 2 / camera.zoom;
       ctx.strokeStyle = "#3b82f6";
       ctx.lineWidth = 1.5 / camera.zoom;
-      ctx.strokeRect(x - 2 / camera.zoom, y - 2 / camera.zoom, w + 4 / camera.zoom, h + 4 / camera.zoom);
+      ctx.strokeRect(x - pad, y - pad, w + pad * 2, h + pad * 2);
+
+      const handleSize = 8 / camera.zoom;
+      ctx.fillStyle = "#f3f4f6";
+      ctx.fillRect(
+        x + w - handleSize / 2,
+        y + h - handleSize / 2,
+        handleSize,
+        handleSize,
+      );
+      ctx.strokeRect(
+        x + w - handleSize / 2,
+        y + h - handleSize / 2,
+        handleSize,
+        handleSize,
+      );
     }
   }
 
