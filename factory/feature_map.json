@@ -319,12 +319,49 @@
       "day_range": [15, 22],
       "title": "Undo/Redo Transaction History & Multi-User Conflict Isolation",
       "owner": "crates/canvas-core",
-      "status": "planned",
-      "paths": [],
-      "test_paths": [],
-      "test_commands": [],
-      "required_symbols": [],
-      "verification_gates": ["proptest", "dst_simulation"]
+      "status": "scaffolded",
+      "paths": [
+        "crates/canvas-core/src/ops.rs",
+        "crates/canvas-core/src/project.rs",
+        "crates/canvas-wasm/src/lib.rs",
+        "web/src/bridge/protocol.ts",
+        "web/src/bridge/engine.ts",
+        "web/src/ui/app.ts"
+      ],
+      "test_paths": [
+        "crates/canvas-core/src/ops.rs",
+        "crates/canvas-wasm/src/lib.rs",
+        "crates/verify-harness/src/lib.rs",
+        "web/tests/contract/wasm_contract.mjs",
+        "web/tests/contract/ui_undo_contract.mjs",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "test_commands": [
+        "cargo test -p canvas-core",
+        "cargo test -p canvas-wasm",
+        "cargo test -p verify-harness",
+        "wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg",
+        "node web/tests/contract/wasm_contract.mjs",
+        "node web/tests/contract/ui_undo_contract.mjs",
+        "npm --prefix web run lint",
+        "npm --prefix web run typecheck",
+        "npm --prefix web run build",
+        "bash scripts/run_bombadil_smoke.sh"
+      ],
+      "required_symbols": [
+        "pub fn begin_transaction",
+        "pub fn commit_transaction",
+        "pub fn undo",
+        "pub fn redo",
+        "RestoreNode",
+        "pub fn run_dst_undo_redo_isolation_simulation",
+        "prop_dst_undo_redo_always_converges_and_isolates",
+        "prop_transaction_drag_undoes_in_one_step",
+        "beginTransaction",
+        "commitTransaction",
+        "undoRedoGesture"
+      ],
+      "verification_gates": ["proptest", "dst_simulation", "wasm_build", "typecheck", "boundary_lint", "bombadil_ui"]
     },
     {
       "id": "F3.1",

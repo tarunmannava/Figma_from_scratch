@@ -1,5 +1,5 @@
 import initWasm, { CanvasEngine } from "../../pkg/canvas_wasm.js";
-import type { Camera, Command, NodeId, ProjectSummary, SaveStatus, VisibleNode } from "./protocol";
+import type { Camera, Command, NodeId, Op, ProjectSummary, SaveStatus, VisibleNode } from "./protocol";
 
 export interface EngineSnapshot {
   activeProject: ProjectSummary;
@@ -46,6 +46,46 @@ export class CanvasBridge {
     }
     return {
       opJson,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  public beginTransaction(): void {
+    this.engine.begin_transaction();
+  }
+
+  public commitTransaction(): boolean {
+    return this.engine.commit_transaction();
+  }
+
+  public undo(): { opsJson: string[]; snapshot: EngineSnapshot } {
+    return this.emitHistoryOps(this.engine.undo_json());
+  }
+
+  public redo(): { opsJson: string[]; snapshot: EngineSnapshot } {
+    return this.emitHistoryOps(this.engine.redo_json());
+  }
+
+  public undoDepth(): number {
+    return this.engine.undo_depth();
+  }
+
+  public redoDepth(): number {
+    return this.engine.redo_depth();
+  }
+
+  private emitHistoryOps(rawOpsJson: string): { opsJson: string[]; snapshot: EngineSnapshot } {
+    const ops = JSON.parse(rawOpsJson) as Op[];
+    const opsJson = ops.map((op) => JSON.stringify(op));
+    if (this.syncHooks && opsJson.length > 0) {
+      const active = JSON.parse(this.engine.active_project_json()) as ProjectSummary;
+      const stateHash = this.engine.state_hash_hex();
+      for (const opJson of opsJson) {
+        this.syncHooks.onLocalOp(active.id, opJson, stateHash);
+      }
+    }
+    return {
+      opsJson,
       snapshot: this.snapshot(),
     };
   }

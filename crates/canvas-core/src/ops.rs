@@ -1,6 +1,6 @@
 //! Deterministic commands, replicated CRDT operations, and document state machine.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -81,6 +81,11 @@ pub enum Command {
         /// Target node.
         id: NodeId,
     },
+    /// Restore a previously tombstoned node.
+    RestoreNode {
+        /// Target node.
+        id: NodeId,
+    },
     /// Reparent a node into a `Frame` (or `None` for root) with deterministic fractional order.
     ReparentNode {
         /// Target node.
@@ -127,6 +132,11 @@ pub enum OpPayload {
         /// Target node.
         id: NodeId,
     },
+    /// Restore a previously tombstoned node at `OpId`.
+    RestoreNode {
+        /// Target node.
+        id: NodeId,
+    },
     /// Reparent a node under `parent` (`None` = root) with fractional `order`.
     ReparentNode {
         /// Target node.
@@ -147,6 +157,145 @@ pub struct Op {
     pub payload: OpPayload,
 }
 
+/// Logical field register on a [`NodeRecord`] tracked for conflict-safe undo/redo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+enum RegisterKind {
+    Visibility,
+    Position,
+    Size,
+    ParentOrder,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+enum RegisterDelta {
+    Visibility {
+        before: bool,
+        after: bool,
+        last_op: OpId,
+    },
+    Position {
+        before: [f64; 2],
+        after: [f64; 2],
+        last_op: OpId,
+    },
+    Size {
+        before: [f64; 2],
+        after: [f64; 2],
+        last_op: OpId,
+    },
+    ParentOrder {
+        before_parent: Option<NodeId>,
+        before_order: FractionalOrder,
+        after_parent: Option<NodeId>,
+        after_order: FractionalOrder,
+        last_op: OpId,
+    },
+}
+
+impl RegisterDelta {
+    const fn kind(&self) -> RegisterKind {
+        match self {
+            Self::Visibility { .. } => RegisterKind::Visibility,
+            Self::Position { .. } => RegisterKind::Position,
+            Self::Size { .. } => RegisterKind::Size,
+            Self::ParentOrder { .. } => RegisterKind::ParentOrder,
+        }
+    }
+
+    fn is_noop(&self) -> bool {
+        match self {
+            Self::Visibility { before, after, .. } => before == after,
+            Self::Position { before, after, .. } | Self::Size { before, after, .. } => {
+                canonical_f64_bits(before[0]) == canonical_f64_bits(after[0])
+                    && canonical_f64_bits(before[1]) == canonical_f64_bits(after[1])
+            }
+            Self::ParentOrder {
+                before_parent,
+                before_order,
+                after_parent,
+                after_order,
+                ..
+            } => before_parent == after_parent && before_order == after_order,
+        }
+    }
+
+    fn coalesce(&mut self, next: Self) {
+        match (self, next) {
+            (
+                Self::Visibility { after, last_op, .. },
+                Self::Visibility {
+                    after: next_after,
+                    last_op: next_op,
+                    ..
+                },
+            ) => {
+                *after = next_after;
+                *last_op = next_op;
+            }
+            (
+                Self::Position { after, last_op, .. },
+                Self::Position {
+                    after: next_after,
+                    last_op: next_op,
+                    ..
+                },
+            )
+            | (
+                Self::Size { after, last_op, .. },
+                Self::Size {
+                    after: next_after,
+                    last_op: next_op,
+                    ..
+                },
+            ) => {
+                *after = next_after;
+                *last_op = next_op;
+            }
+            (
+                Self::ParentOrder {
+                    after_parent,
+                    after_order,
+                    last_op,
+                    ..
+                },
+                Self::ParentOrder {
+                    after_parent: next_parent,
+                    after_order: next_order,
+                    last_op: next_op,
+                    ..
+                },
+            ) => {
+                *after_parent = next_parent;
+                *after_order = next_order;
+                *last_op = next_op;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Coalesced local transaction recorded for per-user undo/redo.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct UndoTransaction {
+    deltas: BTreeMap<(NodeId, RegisterKind), RegisterDelta>,
+}
+
+impl UndoTransaction {
+    fn record(&mut self, id: NodeId, delta: RegisterDelta) {
+        let kind = delta.kind();
+        match self.deltas.get_mut(&(id, kind)) {
+            Some(existing) => existing.coalesce(delta),
+            None => {
+                self.deltas.insert((id, kind), delta);
+            }
+        }
+    }
+
+    fn has_effective_changes(&self) -> bool {
+        self.deltas.values().any(|d| !d.is_noop())
+    }
+}
+
 /// Deterministic collaborative document replica.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Document {
@@ -160,6 +309,21 @@ pub struct Document {
     pub scene: SceneGraph,
     /// Seen operation IDs for idempotent deduplication.
     pub applied_ops: BTreeSet<OpId>,
+    /// Per-user local undo history (oldest to newest).
+    #[serde(default)]
+    undo_stack: Vec<UndoTransaction>,
+    /// Per-user local redo history (oldest to newest).
+    #[serde(default)]
+    redo_stack: Vec<UndoTransaction>,
+    /// Active open transaction grouping multi-event gestures (e.g. pointer drag).
+    #[serde(default)]
+    active_tx: Option<UndoTransaction>,
+    /// Nesting depth for `begin_transaction` / `commit_transaction`.
+    #[serde(default)]
+    tx_depth: usize,
+    /// Latest winning remote `OpId` observed per `(NodeId, RegisterKind)` to avoid clobbering concurrent remote edits.
+    #[serde(default)]
+    last_remote_write: BTreeMap<(NodeId, RegisterKind), OpId>,
 }
 
 impl Document {
@@ -172,7 +336,110 @@ impl Document {
             next_seq: 1,
             scene: SceneGraph::default(),
             applied_ops: BTreeSet::new(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            active_tx: None,
+            tx_depth: 0,
+            last_remote_write: BTreeMap::new(),
         }
+    }
+
+    /// Begins or nests a local transaction so subsequent [`Document::dispatch`] calls
+    /// coalesce into one undoable gesture until [`Document::commit_transaction`].
+    pub fn begin_transaction(&mut self) {
+        if self.tx_depth == 0 {
+            self.active_tx = Some(UndoTransaction::default());
+        }
+        self.tx_depth = self.tx_depth.saturating_add(1);
+    }
+
+    /// Commits the current local transaction onto the undo stack if it produced net changes.
+    ///
+    /// Returns `true` if a non-empty transaction was committed.
+    pub fn commit_transaction(&mut self) -> bool {
+        if self.tx_depth == 0 {
+            return false;
+        }
+        self.tx_depth -= 1;
+        if self.tx_depth > 0 {
+            return false;
+        }
+        let Some(tx) = self.active_tx.take() else {
+            return false;
+        };
+        if !tx.has_effective_changes() {
+            return false;
+        }
+        self.undo_stack.push(tx);
+        self.redo_stack.clear();
+        true
+    }
+
+    /// Returns `true` if there is at least one local transaction to undo.
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+            || self
+                .active_tx
+                .as_ref()
+                .is_some_and(UndoTransaction::has_effective_changes)
+    }
+
+    /// Returns `true` if there is at least one local transaction to redo.
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    /// Returns the number of committed local undo transactions.
+    #[must_use]
+    pub fn undo_depth(&self) -> usize {
+        self.undo_stack.len()
+    }
+
+    /// Returns the number of local redo transactions.
+    #[must_use]
+    pub fn redo_depth(&self) -> usize {
+        self.redo_stack.len()
+    }
+
+    /// Undoes the latest local transaction by emitting compensating inverse [`Op`]s.
+    ///
+    /// Only reverts registers still owned locally (never clobbering newer concurrent
+    /// remote edits or nodes created by other clients).
+    ///
+    /// # Errors
+    /// Returns [`CoreError`] if applying a compensating operation fails.
+    pub fn undo(&mut self) -> Result<Vec<Op>, CoreError> {
+        if self.tx_depth > 0 {
+            self.tx_depth = 1;
+            self.commit_transaction();
+        }
+        let Some(mut tx) = self.undo_stack.pop() else {
+            return Ok(Vec::new());
+        };
+        let emitted = self.apply_transaction_deltas(&mut tx, true)?;
+        self.redo_stack.push(tx);
+        Ok(emitted)
+    }
+
+    /// Redoes the most recently undone local transaction by emitting compensating [`Op`]s.
+    ///
+    /// Skips registers overwritten by concurrent remote edits since the undo.
+    ///
+    /// # Errors
+    /// Returns [`CoreError`] if applying a compensating operation fails.
+    pub fn redo(&mut self) -> Result<Vec<Op>, CoreError> {
+        if self.tx_depth > 0 {
+            self.tx_depth = 1;
+            self.commit_transaction();
+        }
+        let Some(mut tx) = self.redo_stack.pop() else {
+            return Ok(Vec::new());
+        };
+        let emitted = self.apply_transaction_deltas(&mut tx, false)?;
+        self.undo_stack.push(tx);
+        Ok(emitted)
     }
 
     /// Validates and applies a local [`Command`], emitting the replicated [`Op`].
@@ -181,7 +448,28 @@ impl Document {
     /// Returns [`CoreError`] if coordinates are non-finite, dimensions are negative,
     /// or reparenting targets an invalid parent / introduces a cycle.
     pub fn dispatch(&mut self, command: &Command) -> Result<Op, CoreError> {
-        let payload = match command {
+        let payload = self.build_command_payload(command)?;
+        let before = self.capture_before_state(command, &payload);
+        let op_id = self.mint_op_id();
+        let op = Op { id: op_id, payload };
+        self.apply_op(&op)?;
+
+        if let Some((id, delta)) = self.build_delta_after_apply(before, op_id) {
+            if let Some(active) = self.active_tx.as_mut() {
+                active.record(id, delta);
+            } else if !delta.is_noop() {
+                let mut tx = UndoTransaction::default();
+                tx.record(id, delta);
+                self.undo_stack.push(tx);
+                self.redo_stack.clear();
+            }
+        }
+
+        Ok(op)
+    }
+
+    fn build_command_payload(&mut self, command: &Command) -> Result<OpPayload, CoreError> {
+        match command {
             Command::CreateNode {
                 kind,
                 x,
@@ -197,29 +485,30 @@ impl Document {
                     seq: self.next_seq,
                 };
                 self.next_seq = self.next_seq.saturating_add(1);
-                OpPayload::CreateNode {
+                Ok(OpPayload::CreateNode {
                     id,
                     kind: *kind,
                     position: [*x, *y],
                     size: [*width, *height],
                     z_index: *z_index,
-                }
+                })
             }
             Command::MoveNode { id, x, y } => {
                 validate_finite_pair([*x, *y])?;
-                OpPayload::MoveNode {
+                Ok(OpPayload::MoveNode {
                     id: *id,
                     position: [*x, *y],
-                }
+                })
             }
             Command::ResizeNode { id, width, height } => {
                 validate_size([*width, *height])?;
-                OpPayload::ResizeNode {
+                Ok(OpPayload::ResizeNode {
                     id: *id,
                     size: [*width, *height],
-                }
+                })
             }
-            Command::DeleteNode { id } => OpPayload::DeleteNode { id: *id },
+            Command::DeleteNode { id } => Ok(OpPayload::DeleteNode { id: *id }),
+            Command::RestoreNode { id } => Ok(OpPayload::RestoreNode { id: *id }),
             Command::ReparentNode { id, parent, order } => {
                 if FractionalOrder::parse(order.as_str()).is_none() {
                     return Err(CoreError::InvalidOrderKey);
@@ -238,18 +527,117 @@ impl Document {
                         return Err(CoreError::CycleDetected);
                     }
                 }
-                OpPayload::ReparentNode {
+                Ok(OpPayload::ReparentNode {
                     id: *id,
                     parent: *parent,
                     order: order.clone(),
+                })
+            }
+        }
+    }
+
+    fn capture_before_state(&self, command: &Command, payload: &OpPayload) -> BeforeDeltaState {
+        match (command, payload) {
+            (Command::CreateNode { .. }, OpPayload::CreateNode { id, .. }) => {
+                BeforeDeltaState::Visibility {
+                    id: *id,
+                    before: false,
                 }
             }
-        };
+            (Command::DeleteNode { id } | Command::RestoreNode { id }, _) => {
+                let before = self.scene.nodes.get(id).is_some_and(NodeRecord::is_visible);
+                BeforeDeltaState::Visibility { id: *id, before }
+            }
+            (Command::MoveNode { id, x, y }, _) => BeforeDeltaState::Position {
+                id: *id,
+                before: self
+                    .scene
+                    .nodes
+                    .get(id)
+                    .map_or([0.0, 0.0], |r| r.position.value),
+                after: [*x, *y],
+            },
+            (Command::ResizeNode { id, width, height }, _) => BeforeDeltaState::Size {
+                id: *id,
+                before: self
+                    .scene
+                    .nodes
+                    .get(id)
+                    .map_or([100.0, 100.0], |r| r.size.value),
+                after: [*width, *height],
+            },
+            (Command::ReparentNode { id, parent, order }, _) => {
+                let (before_parent, before_order) = self.scene.nodes.get(id).map_or_else(
+                    || (None, FractionalOrder::from_z_index(0)),
+                    |r| (r.parent.value, r.order.value.clone()),
+                );
+                BeforeDeltaState::ParentOrder {
+                    id: *id,
+                    before_parent,
+                    before_order,
+                    after_parent: *parent,
+                    after_order: order.clone(),
+                }
+            }
+            _ => BeforeDeltaState::None,
+        }
+    }
 
-        let op_id = self.mint_op_id();
-        let op = Op { id: op_id, payload };
-        self.apply_op(&op)?;
-        Ok(op)
+    fn build_delta_after_apply(
+        &self,
+        before: BeforeDeltaState,
+        op_id: OpId,
+    ) -> Option<(NodeId, RegisterDelta)> {
+        match before {
+            BeforeDeltaState::None => None,
+            BeforeDeltaState::Visibility { id, before } => {
+                let after = self
+                    .scene
+                    .nodes
+                    .get(&id)
+                    .is_some_and(NodeRecord::is_visible);
+                Some((
+                    id,
+                    RegisterDelta::Visibility {
+                        before,
+                        after,
+                        last_op: op_id,
+                    },
+                ))
+            }
+            BeforeDeltaState::Position { id, before, after } => Some((
+                id,
+                RegisterDelta::Position {
+                    before,
+                    after,
+                    last_op: op_id,
+                },
+            )),
+            BeforeDeltaState::Size { id, before, after } => Some((
+                id,
+                RegisterDelta::Size {
+                    before,
+                    after,
+                    last_op: op_id,
+                },
+            )),
+            BeforeDeltaState::ParentOrder {
+                id,
+                before_parent,
+                before_order,
+                after_parent,
+                after_order,
+            } => Some((
+                id,
+                RegisterDelta::ParentOrder {
+                    before_parent,
+                    before_order,
+                    after_parent,
+                    after_order,
+                    last_op: op_id,
+                },
+            )),
+        }
     }
 
     /// Idempotently applies a local or remote [`Op`] to the document.
@@ -265,6 +653,7 @@ impl Document {
         }
 
         self.clock = self.clock.witness(op.id.clock);
+        let is_remote = op.id.client != self.client_id;
 
         match &op.payload {
             OpPayload::CreateNode {
@@ -274,25 +663,9 @@ impl Document {
                 size,
                 z_index,
             } => {
-                validate_finite_pair(*position)?;
-                validate_size(*size)?;
-                let record = self
-                    .scene
-                    .nodes
-                    .entry(*id)
-                    .or_insert_with(|| NodeRecord::placeholder(*id));
-                record.created_at = Some(match record.created_at {
-                    Some(prev) => prev.min(op.id),
-                    None => op.id,
-                });
-                record.kind.merge(op.id, *kind);
-                record.position.merge(op.id, *position);
-                record.size.merge(op.id, *size);
-                record.z_index.merge(op.id, *z_index);
-                record.parent.merge(op.id, None);
-                record
-                    .order
-                    .merge(op.id, FractionalOrder::from_z_index(*z_index));
+                self.apply_create_node_op(
+                    op.id, *id, *kind, *position, *size, *z_index, is_remote,
+                )?;
             }
             OpPayload::MoveNode { id, position } => {
                 validate_finite_pair(*position)?;
@@ -301,7 +674,9 @@ impl Document {
                     .nodes
                     .entry(*id)
                     .or_insert_with(|| NodeRecord::placeholder(*id));
-                record.position.merge(op.id, *position);
+                if record.position.merge(op.id, *position) && is_remote {
+                    self.record_remote_write(*id, RegisterKind::Position, op.id);
+                }
             }
             OpPayload::ResizeNode { id, size } => {
                 validate_size(*size)?;
@@ -310,7 +685,9 @@ impl Document {
                     .nodes
                     .entry(*id)
                     .or_insert_with(|| NodeRecord::placeholder(*id));
-                record.size.merge(op.id, *size);
+                if record.size.merge(op.id, *size) && is_remote {
+                    self.record_remote_write(*id, RegisterKind::Size, op.id);
+                }
             }
             OpPayload::DeleteNode { id } => {
                 let record = self
@@ -318,10 +695,29 @@ impl Document {
                     .nodes
                     .entry(*id)
                     .or_insert_with(|| NodeRecord::placeholder(*id));
-                record.deleted_at = Some(match record.deleted_at {
+                let prev_deleted = record.deleted_at;
+                record.deleted_at = Some(match prev_deleted {
                     Some(prev) => prev.max(op.id),
                     None => op.id,
                 });
+                if is_remote && record.deleted_at != prev_deleted {
+                    self.record_remote_write(*id, RegisterKind::Visibility, op.id);
+                }
+            }
+            OpPayload::RestoreNode { id } => {
+                let record = self
+                    .scene
+                    .nodes
+                    .entry(*id)
+                    .or_insert_with(|| NodeRecord::placeholder(*id));
+                let prev_created = record.created_at;
+                record.created_at = Some(match prev_created {
+                    Some(prev) => prev.max(op.id),
+                    None => op.id,
+                });
+                if is_remote && record.created_at != prev_created {
+                    self.record_remote_write(*id, RegisterKind::Visibility, op.id);
+                }
             }
             OpPayload::ReparentNode { id, parent, order } => {
                 if FractionalOrder::parse(order.as_str()).is_none() {
@@ -335,13 +731,257 @@ impl Document {
                     .nodes
                     .entry(*id)
                     .or_insert_with(|| NodeRecord::placeholder(*id));
-                record.parent.merge(op.id, *parent);
-                record.order.merge(op.id, order.clone());
+                let parent_changed = record.parent.merge(op.id, *parent);
+                let order_changed = record.order.merge(op.id, order.clone());
+                if is_remote && (parent_changed || order_changed) {
+                    self.record_remote_write(*id, RegisterKind::ParentOrder, op.id);
+                }
             }
         }
 
         self.applied_ops.insert(op.id);
         Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_create_node_op(
+        &mut self,
+        op_id: OpId,
+        id: NodeId,
+        kind: NodeKind,
+        position: [f64; 2],
+        size: [f64; 2],
+        z_index: i64,
+        is_remote: bool,
+    ) -> Result<(), CoreError> {
+        validate_finite_pair(position)?;
+        validate_size(size)?;
+        let record = self
+            .scene
+            .nodes
+            .entry(id)
+            .or_insert_with(|| NodeRecord::placeholder(id));
+        let prev_created = record.created_at;
+        record.created_at = Some(match prev_created {
+            Some(prev) => prev.max(op_id),
+            None => op_id,
+        });
+        record.kind.merge(op_id, kind);
+        let pos_changed = record.position.merge(op_id, position);
+        let size_changed = record.size.merge(op_id, size);
+        record.z_index.merge(op_id, z_index);
+        let parent_changed = record.parent.merge(op_id, None);
+        let order_changed = record
+            .order
+            .merge(op_id, FractionalOrder::from_z_index(z_index));
+
+        if is_remote {
+            if record.created_at != prev_created {
+                self.record_remote_write(id, RegisterKind::Visibility, op_id);
+            }
+            if pos_changed {
+                self.record_remote_write(id, RegisterKind::Position, op_id);
+            }
+            if size_changed {
+                self.record_remote_write(id, RegisterKind::Size, op_id);
+            }
+            if parent_changed || order_changed {
+                self.record_remote_write(id, RegisterKind::ParentOrder, op_id);
+            }
+        }
+        Ok(())
+    }
+
+    fn record_remote_write(&mut self, id: NodeId, reg: RegisterKind, op_id: OpId) {
+        self.last_remote_write
+            .entry((id, reg))
+            .and_modify(|prev| {
+                if op_id > *prev {
+                    *prev = op_id;
+                }
+            })
+            .or_insert(op_id);
+    }
+
+    fn can_compensate(&self, id: NodeId, reg: RegisterKind, last_local_op: OpId) -> bool {
+        if let Some(&remote_op) = self.last_remote_write.get(&(id, reg)) {
+            if remote_op > last_local_op {
+                return false;
+            }
+        }
+        let Some(rec) = self.scene.nodes.get(&id) else {
+            return false;
+        };
+        match reg {
+            RegisterKind::Visibility => true,
+            RegisterKind::Position => {
+                rec.is_visible()
+                    && rec
+                        .position
+                        .stamp
+                        .is_some_and(|s| s.client == self.client_id)
+            }
+            RegisterKind::Size => {
+                rec.is_visible() && rec.size.stamp.is_some_and(|s| s.client == self.client_id)
+            }
+            RegisterKind::ParentOrder => {
+                rec.is_visible()
+                    && (rec.parent.stamp.is_some_and(|s| s.client == self.client_id)
+                        || rec.order.stamp.is_some_and(|s| s.client == self.client_id))
+            }
+        }
+    }
+
+    fn apply_transaction_deltas(
+        &mut self,
+        tx: &mut UndoTransaction,
+        is_undo: bool,
+    ) -> Result<Vec<Op>, CoreError> {
+        let mut emitted = Vec::new();
+        self.apply_visibility_deltas(tx, is_undo, true, &mut emitted)?;
+        self.apply_property_deltas(tx, is_undo, &mut emitted)?;
+        self.apply_visibility_deltas(tx, is_undo, false, &mut emitted)?;
+        Ok(emitted)
+    }
+
+    fn apply_visibility_deltas(
+        &mut self,
+        tx: &mut UndoTransaction,
+        is_undo: bool,
+        restore_pass: bool,
+        emitted: &mut Vec<Op>,
+    ) -> Result<(), CoreError> {
+        for ((id, _), delta) in &mut tx.deltas {
+            if delta.is_noop() {
+                continue;
+            }
+            let RegisterDelta::Visibility {
+                before,
+                after,
+                last_op,
+            } = delta
+            else {
+                continue;
+            };
+            let target_visible = if is_undo { *before } else { *after };
+            if target_visible != restore_pass
+                || !self.can_compensate(*id, RegisterKind::Visibility, *last_op)
+            {
+                continue;
+            }
+            let payload = if restore_pass {
+                if !self
+                    .scene
+                    .nodes
+                    .get(id)
+                    .is_some_and(|r| r.created_at.is_some() && !r.is_visible())
+                {
+                    continue;
+                }
+                OpPayload::RestoreNode { id: *id }
+            } else {
+                if !self.scene.nodes.get(id).is_some_and(NodeRecord::is_visible) {
+                    continue;
+                }
+                OpPayload::DeleteNode { id: *id }
+            };
+            let op = Op {
+                id: self.mint_op_id(),
+                payload,
+            };
+            self.apply_op(&op)?;
+            *last_op = op.id;
+            emitted.push(op);
+        }
+        Ok(())
+    }
+
+    fn apply_property_deltas(
+        &mut self,
+        tx: &mut UndoTransaction,
+        is_undo: bool,
+        emitted: &mut Vec<Op>,
+    ) -> Result<(), CoreError> {
+        for ((id, _), delta) in &mut tx.deltas {
+            if delta.is_noop() {
+                continue;
+            }
+            match delta {
+                RegisterDelta::Visibility { .. } => {}
+                RegisterDelta::Position {
+                    before,
+                    after,
+                    last_op,
+                } => {
+                    let target = if is_undo { *before } else { *after };
+                    if self.can_compensate(*id, RegisterKind::Position, *last_op) {
+                        let op = Op {
+                            id: self.mint_op_id(),
+                            payload: OpPayload::MoveNode {
+                                id: *id,
+                                position: target,
+                            },
+                        };
+                        self.apply_op(&op)?;
+                        *last_op = op.id;
+                        emitted.push(op);
+                    }
+                }
+                RegisterDelta::Size {
+                    before,
+                    after,
+                    last_op,
+                } => {
+                    let target = if is_undo { *before } else { *after };
+                    if self.can_compensate(*id, RegisterKind::Size, *last_op) {
+                        let op = Op {
+                            id: self.mint_op_id(),
+                            payload: OpPayload::ResizeNode {
+                                id: *id,
+                                size: target,
+                            },
+                        };
+                        self.apply_op(&op)?;
+                        *last_op = op.id;
+                        emitted.push(op);
+                    }
+                }
+                RegisterDelta::ParentOrder {
+                    before_parent,
+                    before_order,
+                    after_parent,
+                    after_order,
+                    last_op,
+                } => {
+                    let (raw_parent, target_order) = if is_undo {
+                        (*before_parent, before_order.clone())
+                    } else {
+                        (*after_parent, after_order.clone())
+                    };
+                    if self.can_compensate(*id, RegisterKind::ParentOrder, *last_op) {
+                        let safe_parent = raw_parent.filter(|pid| {
+                            *pid != *id
+                                && self.scene.nodes.get(pid).is_some_and(|r| {
+                                    r.is_visible() && r.kind.value == NodeKind::Frame
+                                })
+                                && !self.scene.is_ancestor(*id, *pid)
+                        });
+                        let op = Op {
+                            id: self.mint_op_id(),
+                            payload: OpPayload::ReparentNode {
+                                id: *id,
+                                parent: safe_parent,
+                                order: target_order,
+                            },
+                        };
+                        self.apply_op(&op)?;
+                        *last_op = op.id;
+                        emitted.push(op);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Computes a deterministic 64-bit FNV-1a hash of the canonical scene state.
@@ -397,6 +1037,39 @@ impl Document {
     }
 }
 
+enum BeforeDeltaState {
+    None,
+    Visibility {
+        id: NodeId,
+        before: bool,
+    },
+    Position {
+        id: NodeId,
+        before: [f64; 2],
+        after: [f64; 2],
+    },
+    Size {
+        id: NodeId,
+        before: [f64; 2],
+        after: [f64; 2],
+    },
+    ParentOrder {
+        id: NodeId,
+        before_parent: Option<NodeId>,
+        before_order: FractionalOrder,
+        after_parent: Option<NodeId>,
+        after_order: FractionalOrder,
+    },
+}
+
+fn canonical_f64_bits(v: f64) -> u64 {
+    if v == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
+
 fn validate_finite_pair(pair: [f64; 2]) -> Result<(), CoreError> {
     if pair[0].is_finite() && pair[1].is_finite() {
         Ok(())
@@ -437,12 +1110,7 @@ impl Fnv1a64 {
     }
 
     fn write_f64(&mut self, v: f64) {
-        let canonical = if v == 0.0 {
-            0.0f64.to_bits()
-        } else {
-            v.to_bits()
-        };
-        self.write_u64(canonical);
+        self.write_u64(canonical_f64_bits(v));
     }
 
     fn write_opt_op_id(&mut self, stamp: Option<OpId>) {
@@ -653,5 +1321,278 @@ mod tests {
         assert!(c.scene.is_acyclic());
         assert_eq!(c.state_hash(), a.state_hash());
         assert_eq!(c.scene.visible_nodes(), a.scene.visible_nodes());
+    }
+
+    #[test]
+    fn transaction_groups_multiple_moves_into_single_undo_and_redo() {
+        let mut doc = Document::new(ClientId(1));
+        let Ok(create_op) = doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 10.0,
+            y: 20.0,
+            width: 120.0,
+            height: 80.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let Some(node_id) = node_id_from_op(&create_op) else {
+            return;
+        };
+
+        doc.begin_transaction();
+        for step in 1..=5 {
+            assert!(doc
+                .dispatch(&Command::MoveNode {
+                    id: node_id,
+                    x: 10.0 + f64::from(step * 15),
+                    y: 20.0 + f64::from(step * 10),
+                })
+                .is_ok());
+        }
+        assert!(doc.commit_transaction());
+        assert_eq!(doc.undo_depth(), 2);
+
+        let Ok(undo_ops) = doc.undo() else {
+            return;
+        };
+        assert_eq!(undo_ops.len(), 1);
+        assert_eq!(doc.redo_depth(), 1);
+        assert_eq!(
+            doc.scene.nodes.get(&node_id).map(|r| r.position.value),
+            Some([10.0, 20.0])
+        );
+
+        let Ok(redo_ops) = doc.redo() else {
+            return;
+        };
+        assert_eq!(redo_ops.len(), 1);
+        assert_eq!(
+            doc.scene.nodes.get(&node_id).map(|r| r.position.value),
+            Some([85.0, 70.0])
+        );
+
+        // Undo drag, then undo CreateNode -> node is tombstoned; Redo restores at dragged position.
+        assert!(doc.undo().is_ok());
+        assert!(doc.undo().is_ok());
+        assert_eq!(doc.scene.visible_nodes().len(), 0);
+        assert!(doc.redo().is_ok());
+        assert_eq!(doc.scene.visible_nodes().len(), 1);
+        assert!(doc.redo().is_ok());
+        assert_eq!(
+            doc.scene.nodes.get(&node_id).map(|r| r.position.value),
+            Some([85.0, 70.0])
+        );
+    }
+
+    #[test]
+    fn undo_only_reverts_local_edits_without_clobbering_remote_edits() {
+        let mut a = Document::new(ClientId(1));
+        let mut b = Document::new(ClientId(2));
+
+        let Ok(create_op) = a.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 10.0,
+            y: 10.0,
+            width: 100.0,
+            height: 80.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let Some(n1) = node_id_from_op(&create_op) else {
+            return;
+        };
+        assert!(b.apply_op(&create_op).is_ok());
+
+        // Client A moves N1 inside a drag transaction.
+        a.begin_transaction();
+        assert!(a
+            .dispatch(&Command::MoveNode {
+                id: n1,
+                x: 40.0,
+                y: 40.0,
+            })
+            .is_ok());
+        assert!(a
+            .dispatch(&Command::MoveNode {
+                id: n1,
+                x: 60.0,
+                y: 60.0,
+            })
+            .is_ok());
+        assert!(a.commit_transaction());
+
+        // Client B concurrently creates N2, resizes N1, and moves N1 with a higher OpId.
+        let Ok(b_create) = b.dispatch(&Command::CreateNode {
+            kind: NodeKind::Ellipse,
+            x: 300.0,
+            y: 300.0,
+            width: 50.0,
+            height: 50.0,
+            z_index: 2,
+        }) else {
+            return;
+        };
+        let Some(n2) = node_id_from_op(&b_create) else {
+            return;
+        };
+        let Ok(b_resize) = b.dispatch(&Command::ResizeNode {
+            id: n1,
+            width: 240.0,
+            height: 160.0,
+        }) else {
+            return;
+        };
+        let Ok(b_move) = b.dispatch(&Command::MoveNode {
+            id: n1,
+            x: 500.0,
+            y: 520.0,
+        }) else {
+            return;
+        };
+
+        // Sync ops between A and B.
+        for op in [&b_create, &b_resize, &b_move] {
+            assert!(a.apply_op(op).is_ok());
+        }
+        for rec_op_id in a.applied_ops.clone() {
+            let _ = rec_op_id;
+        }
+        assert_eq!(
+            a.scene.nodes.get(&n1).map(|r| r.position.value),
+            Some([500.0, 520.0])
+        );
+
+        // A's undo must NOT clobber B's newer move on N1 or touch N2.
+        let Ok(undo_ops) = a.undo() else {
+            return;
+        };
+        assert_eq!(undo_ops.len(), 0);
+        assert_eq!(
+            a.scene
+                .nodes
+                .get(&n1)
+                .map(|r| (r.position.value, r.size.value)),
+            Some(([500.0, 520.0], [240.0, 160.0]))
+        );
+        assert!(a.scene.nodes.get(&n2).is_some_and(NodeRecord::is_visible));
+    }
+
+    #[test]
+    fn undo_reverts_local_position_while_preserving_concurrent_remote_resize() {
+        let mut a = Document::new(ClientId(1));
+        let mut b = Document::new(ClientId(2));
+
+        let Ok(create_op) = a.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 15.0,
+            y: 25.0,
+            width: 100.0,
+            height: 80.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let Some(n1) = node_id_from_op(&create_op) else {
+            return;
+        };
+        assert!(b.apply_op(&create_op).is_ok());
+
+        // Client A moves N1; Client B resizes N1.
+        let Ok(a_move) = a.dispatch(&Command::MoveNode {
+            id: n1,
+            x: 115.0,
+            y: 125.0,
+        }) else {
+            return;
+        };
+        let Ok(b_resize) = b.dispatch(&Command::ResizeNode {
+            id: n1,
+            width: 220.0,
+            height: 140.0,
+        }) else {
+            return;
+        };
+
+        assert!(a.apply_op(&b_resize).is_ok());
+        assert!(b.apply_op(&a_move).is_ok());
+        assert_eq!(a.state_hash(), b.state_hash());
+
+        let Ok(undo_ops) = a.undo() else {
+            return;
+        };
+        assert_eq!(undo_ops.len(), 1);
+        for op in &undo_ops {
+            assert!(b.apply_op(op).is_ok());
+        }
+
+        assert_eq!(a.state_hash(), b.state_hash());
+        assert_eq!(
+            a.scene
+                .nodes
+                .get(&n1)
+                .map(|r| (r.position.value, r.size.value)),
+            Some(([15.0, 25.0], [220.0, 140.0]))
+        );
+    }
+
+    #[test]
+    fn noop_transaction_does_not_push_undo_entry_and_restore_converges() {
+        let mut a = Document::new(ClientId(1));
+        let Ok(create_op) = a.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 10.0,
+            y: 20.0,
+            width: 60.0,
+            height: 40.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let Some(n1) = node_id_from_op(&create_op) else {
+            return;
+        };
+        assert_eq!(a.undo_depth(), 1);
+
+        a.begin_transaction();
+        let Ok(mv1) = a.dispatch(&Command::MoveNode {
+            id: n1,
+            x: 50.0,
+            y: 60.0,
+        }) else {
+            return;
+        };
+        let Ok(mv2) = a.dispatch(&Command::MoveNode {
+            id: n1,
+            x: 10.0,
+            y: 20.0,
+        }) else {
+            return;
+        };
+        assert!(!a.commit_transaction());
+        assert_eq!(a.undo_depth(), 1);
+
+        let Ok(del_ops) = a.undo() else {
+            return;
+        };
+        let Ok(rest_ops) = a.redo() else {
+            return;
+        };
+        let Some(del_op) = del_ops.first().cloned() else {
+            return;
+        };
+        let Some(rest_op) = rest_ops.first().cloned() else {
+            return;
+        };
+
+        let mut b = Document::new(ClientId(2));
+        assert!(b.apply_op(&rest_op).is_ok());
+        assert!(b.apply_op(&mv2).is_ok());
+        assert!(b.apply_op(&del_op).is_ok());
+        assert!(b.apply_op(&mv1).is_ok());
+        assert!(b.apply_op(&create_op).is_ok());
+        assert_eq!(a.state_hash(), b.state_hash());
+        assert_eq!(a.scene.visible_nodes(), b.scene.visible_nodes());
     }
 }

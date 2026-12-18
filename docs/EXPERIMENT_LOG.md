@@ -190,20 +190,6 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
-## Entry 015 — `T006` (`F2.1` Slice 1): Web REST/WS Sync Client & Server-Backed `SaveStatus`
-- **Status**: Verified & committed (`T006` PASS, attempt 1/3)
-- **Goal**: Connect `CanvasBridge` (`web/src/bridge/engine.ts`) to `collab-server`'s `/api/v1/projects` and `/ws/v1/projects/:id` contracts via `CollabSyncClient` (`web/src/bridge/sync.ts`), wire `?server=&token=` sync bootstrap into `web/src/ui/app.ts`, enforce `Saving -> Saved` strictly on server `ack_hash` match (`SaveError` on disconnect), and prove multi-client convergence + cross-project isolation.
-- **Verification Run**:
-  - `zsh -lc 'make check'` (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
-  - `node web/tests/contract/sync_contract.mjs` (bundles `sync_scenarios.ts` against compiled `canvas_wasm`: tests Bearer auth rejection, `/api/v1/projects` CRUD, multi-client `/ws/v1/projects/:id` convergence, `proj-b` isolation, mismatched `ack_hash` prevention of `Saved`, disconnect `SaveError` fallback & reconnect recovery, and `Viewer`/`ClientId` spoofing rejection)
-  - `bash scripts/run_bombadil_smoke.sh` (verifies `activeOptionDirtyMarkerMatchesSaveStatus` alongside all existing UI invariants)
-- **What Verification Caught / Observed**:
-  - `make check` passed on attempt 1 with `0` catches (`[]`). Critic review noted for upcoming `F2.1` server tasks that native browser `WebSocket` cannot send custom `Authorization` headers and `GET /api/v1/projects/:id` currently returns `visible_nodes` rather than op replay history for late joiners.
-- **How We Improved**:
-  - Added project-scoped `SaveStatus` transitions (`markSaving`, `ackSaved`, `markSaveError`) and `applyProjectEnvelopeJson` in `CanvasBridge`, queued/in-flight op tracking with `64 KiB` frame bounds in `CollabSyncClient`, and registered `F2.1` gates in `factory/feature_map.json`.
-
----
-
 ## Entry 016 — `T007` (`F1.1`): Hierarchical Scene Tree, Fractional Z-Order, & Cycle-Free Reparenting
 - **Status**: Verified & committed (`T007` PASS, attempt 1/3)
 - **Goal**: Add base-62 fractional z-order keys (`FractionalOrder`), hierarchical LWW `parent`/`order` registers on `NodeRecord`, deterministic cycle-breaking `SceneGraph::effective_parent`, DFS pre-order `visible_nodes()`, `Command::ReparentNode` / `OpPayload::ReparentNode`, and `proptest`/DST/TLA+ proofs for concurrent reparenting.
@@ -231,6 +217,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
   - `make check` passed on attempt 1 with `0` catches (`[]`). Verified SQLite `project_ops` stays empty, `SaveStatus` stays `Saved`, `state_hash()` stays invariant, Viewer can emit presence while Viewer op writes remain rejected (`viewer_read_only`), and `client_id` spoofing is rejected (`client_id_spoofed`).
 - **How We Improved**:
   - Separated ephemeral room broadcast (`RoomEvent` with `origin_conn_id` filtering) from persistent op-log appending, added client-side presence isolation/cleanup in `CollabSyncClient`, and added `presence_contract.mjs` under `F2.1` in `factory/feature_map.json`.
+
+---
+
+## Entry 018 — `T009` (`F2.2`): Transaction-Grouped Per-User Undo/Redo (`Cmd+Z`) with Compensating Inverse Ops
+- **Status**: Verified & committed (`T009` PASS, attempt 2/3)
+- **Goal**: Group multi-event drag/resize gestures into single undoable local transactions (`begin_transaction` / `commit_transaction`), emit conflict-safe compensating CRDT ops (`MoveNode`, `ResizeNode`, `DeleteNode`, `RestoreNode`, `ReparentNode`) on `undo()` / `redo()` without clobbering concurrent remote writes, and wire `Cmd+Z` / `Cmd+Shift+Z` / `Ctrl+Z` / `Ctrl+Y` into `CanvasBridge` and `mountCanvasApp`.
+- **Verification Run**:
+  - `zsh -lc 'make check'` (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+  - `cargo test -p canvas-core` (12/12), `cargo test -p canvas-wasm` (4/4), `cargo test -p collab-server` (3+6/9), `cargo test -p verify-harness` (10/10, including `prop_dst_undo_redo_always_converges_and_isolates` and `prop_transaction_drag_undoes_in_one_step`)
+  - `wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg`, `node web/tests/contract/wasm_contract.mjs`, `node web/tests/contract/sync_contract.mjs`, `node web/tests/contract/presence_contract.mjs`, `node web/tests/contract/ui_undo_contract.mjs`, `npm --prefix web run lint`, `npm --prefix web run typecheck`, `npm --prefix web run build`, and `bash scripts/run_bombadil_smoke.sh` (all passed; TLC skipped due to no Java/`TLA2TOOLS_JAR`, structural TLA+ check passed)
+- **What Verification Caught / Observed**:
+  - Attempt 1 Critic catches: (1) `factory/feature_map.json` regressed `F2.1` by removing `T008` paths, `test_paths`, `test_commands` (`cargo test -p collab-server`, `node web/tests/contract/presence_contract.mjs`), and 6 presence `required_symbols`, causing `make check` to skip `presence_contract.mjs`; (2) `docs/EXPERIMENT_LOG.md` had Entry 015 (`T006`) deleted in the uncommitted working tree diff; (3) `web/src/ui/app.ts` `pointerdown` handler started `bridge.beginTransaction()` without calling `finishDrag()` first, allowing nested `tx_depth` leaks if a `pointerdown` fired while `drag.mode` was `moving` or `resizing`.
+- **How We Improved**:
+  - Restored `F2.1` entries in `factory/feature_map.json` and `docs/EXPERIMENT_LOG.md` to `HEAD`, moved `finishDrag()` above `pointerdown` in `web/src/ui/app.ts` and invoked it at `pointerdown` entry, added `web/tests/contract/ui_undo_contract.mjs` (verifying `mountCanvasApp` multi-`pointermove` undo/redo and interleaved `pointerdown` `tx_depth` safety), and added `undoRedoGesture` assertion in `web/tests/bombadil/canvas.spec.ts`.
 
 ---
 

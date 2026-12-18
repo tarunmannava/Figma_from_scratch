@@ -57,6 +57,10 @@ export function mountCanvasApp(
         origY: number;
         origW: number;
         origH: number;
+        lastX: number;
+        lastY: number;
+        lastW: number;
+        lastH: number;
       };
 
   let nextProjectNum = 2;
@@ -90,7 +94,17 @@ export function mountCanvasApp(
     const snap = bridge.snapshot();
     const pid = snap.activeProject.id;
     const camera = getCamera(pid);
-    const selectedId = selectedIds.get(pid) ?? null;
+    const rawSelectedId = selectedIds.get(pid) ?? null;
+    const selectedId =
+      rawSelectedId &&
+      snap.nodes.some(
+        (n) => n.id.client === rawSelectedId.client && n.id.seq === rawSelectedId.seq,
+      )
+        ? rawSelectedId
+        : null;
+    if (rawSelectedId !== null && selectedId === null) {
+      selectedIds.set(pid, null);
+    }
 
     renderScene(ctx, rect.width, rect.height, camera, snap.nodes, selectedId);
     renderProjectSelector(dom.projectSelectEl, snap.projects, pid);
@@ -185,7 +199,15 @@ export function mountCanvasApp(
     redraw();
   });
 
+  const finishDrag = (): void => {
+    if (drag.mode === "moving" || drag.mode === "resizing") {
+      bridge.commitTransaction();
+    }
+    drag = { mode: "idle" };
+  };
+
   dom.canvas.addEventListener("pointerdown", (e) => {
+    finishDrag();
     const rect = dom.canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -206,6 +228,7 @@ export function mountCanvasApp(
       const hx = selectedNode.bounds.x + selectedNode.bounds.width;
       const hy = selectedNode.bounds.y + selectedNode.bounds.height;
       if (Math.abs(world.x - hx) <= handleRadius && Math.abs(world.y - hy) <= handleRadius) {
+        bridge.beginTransaction();
         drag = {
           mode: "resizing",
           nodeId: selectedNode.id,
@@ -215,6 +238,10 @@ export function mountCanvasApp(
           origY: selectedNode.bounds.y,
           origW: selectedNode.bounds.width,
           origH: selectedNode.bounds.height,
+          lastX: selectedNode.bounds.x,
+          lastY: selectedNode.bounds.y,
+          lastW: selectedNode.bounds.width,
+          lastH: selectedNode.bounds.height,
         };
         return;
       }
@@ -227,6 +254,7 @@ export function mountCanvasApp(
 
     if (hitNode) {
       selectedIds.set(pid, hitNode.id);
+      bridge.beginTransaction();
       drag = {
         mode: "moving",
         nodeId: hitNode.id,
@@ -236,6 +264,10 @@ export function mountCanvasApp(
         origY: hitNode.bounds.y,
         origW: hitNode.bounds.width,
         origH: hitNode.bounds.height,
+        lastX: hitNode.bounds.x,
+        lastY: hitNode.bounds.y,
+        lastW: hitNode.bounds.width,
+        lastH: hitNode.bounds.height,
       };
       redraw();
       return;
@@ -268,28 +300,64 @@ export function mountCanvasApp(
     const dwy = world.y - drag.startWorldY;
 
     if (drag.mode === "moving") {
-      bridge.dispatch({
-        MoveNode: {
-          id: drag.nodeId,
-          x: Math.round(drag.origX + dwx),
-          y: Math.round(drag.origY + dwy),
-        },
-      });
-      redraw();
+      const nextX = Math.round(drag.origX + dwx);
+      const nextY = Math.round(drag.origY + dwy);
+      if (nextX !== drag.lastX || nextY !== drag.lastY) {
+        drag.lastX = nextX;
+        drag.lastY = nextY;
+        bridge.dispatch({
+          MoveNode: {
+            id: drag.nodeId,
+            x: nextX,
+            y: nextY,
+          },
+        });
+        redraw();
+      }
     } else if (drag.mode === "resizing") {
-      bridge.dispatch({
-        ResizeNode: {
-          id: drag.nodeId,
-          width: Math.max(8, Math.round(drag.origW + dwx)),
-          height: Math.max(8, Math.round(drag.origH + dwy)),
-        },
-      });
-      redraw();
+      const nextW = Math.max(8, Math.round(drag.origW + dwx));
+      const nextH = Math.max(8, Math.round(drag.origH + dwy));
+      if (nextW !== drag.lastW || nextH !== drag.lastH) {
+        drag.lastW = nextW;
+        drag.lastH = nextH;
+        bridge.dispatch({
+          ResizeNode: {
+            id: drag.nodeId,
+            width: nextW,
+            height: nextH,
+          },
+        });
+        redraw();
+      }
     }
   });
 
-  window.addEventListener("pointerup", () => {
-    drag = { mode: "idle" };
+  window.addEventListener("pointerup", finishDrag);
+  window.addEventListener("pointercancel", finishDrag);
+
+  window.addEventListener("keydown", (e) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      return;
+    }
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) {
+      return;
+    }
+    const key = e.key.toLowerCase();
+    if (key === "z") {
+      e.preventDefault();
+      finishDrag();
+      if (e.shiftKey) {
+        bridge.redo();
+      } else {
+        bridge.undo();
+      }
+      redraw();
+    } else if (key === "y" && e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      finishDrag();
+      bridge.redo();
+      redraw();
+    }
   });
 
   dom.canvas.addEventListener(

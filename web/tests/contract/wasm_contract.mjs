@@ -91,4 +91,49 @@ assert.throws(() => {
   );
 });
 
+// Transaction-grouped per-user Undo/Redo contract over WASM
+const engineU = new CanvasEngine(10n);
+const engineV = new CanvasEngine(20n);
+const uCreateOp = engineU.dispatch_command_json(JSON.stringify(createCmd));
+assert.equal(engineV.apply_remote_op_json(uCreateOp), true);
+
+engineU.begin_transaction();
+for (const [x, y] of [
+  [30, 50],
+  [55, 75],
+  [120, 140],
+]) {
+  const mv = engineU.dispatch_command_json(
+    JSON.stringify({ MoveNode: { id: { client: 10, seq: 1 }, x, y } }),
+  );
+  assert.equal(engineV.apply_remote_op_json(mv), true);
+}
+assert.equal(engineU.commit_transaction(), true);
+assert.equal(engineU.undo_depth(), 2);
+
+const undoOps = JSON.parse(engineU.undo_json());
+assert.equal(undoOps.length, 1);
+assert.equal(engineV.apply_remote_op_json(JSON.stringify(undoOps[0])), true);
+assert.equal(engineU.state_hash_hex(), engineV.state_hash_hex());
+assert.deepEqual(JSON.parse(engineU.visible_nodes_json())[0].bounds, {
+  x: 20,
+  y: 40,
+  width: 120,
+  height: 80,
+});
+
+// Concurrent remote edit on same register must not be clobbered by Redo
+const remoteMove = engineV.dispatch_command_json(
+  JSON.stringify({ MoveNode: { id: { client: 10, seq: 1 }, x: 400, y: 420 } }),
+);
+assert.equal(engineU.apply_remote_op_json(remoteMove), true);
+const redoOps = JSON.parse(engineU.redo_json());
+assert.equal(redoOps.length, 0);
+assert.deepEqual(JSON.parse(engineU.visible_nodes_json())[0].bounds, {
+  x: 400,
+  y: 420,
+  width: 120,
+  height: 80,
+});
+
 console.log("[PASS] WASM <-> TS protocol contract verified.");

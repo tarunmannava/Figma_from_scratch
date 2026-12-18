@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 2 — Live Server Sync, Scene Tree, & Undo/Redo",
   "max_critic_retries": 3,
-  "tasks_since_retro": 3,
+  "tasks_since_retro": 4,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -62,8 +62,8 @@
       "id": "T009",
       "feature_id": "F2.2",
       "title": "Transaction-grouped per-user Undo/Redo (Cmd+Z) with compensating inverse ops",
-      "status": "todo",
-      "retry_count": 0,
+      "status": "done",
+      "retry_count": 1,
       "files_scope": [
         "crates/canvas-core/src/ops.rs",
         "crates/verify-harness/src/lib.rs",

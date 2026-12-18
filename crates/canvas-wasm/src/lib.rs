@@ -214,6 +214,32 @@ impl CanvasEngine {
         serde_json::to_string(&WasmProjectSummary::from(summary))
             .map_err(|e| format!("summary serialization failed: {e}"))
     }
+
+    /// Host-testable local undo returning serialized compensating [`canvas_core::Op`]s as JSON.
+    ///
+    /// # Errors
+    /// Returns a descriptive error string if the active project is missing or undo fails.
+    pub fn undo_str(&mut self) -> Result<String, String> {
+        let envelopes = self
+            .workspace
+            .undo(&self.active_id)
+            .map_err(|e| format!("undo failed: {e}"))?;
+        let ops: Vec<canvas_core::Op> = envelopes.into_iter().map(|env| env.op).collect();
+        serde_json::to_string(&ops).map_err(|e| format!("undo serialization failed: {e}"))
+    }
+
+    /// Host-testable local redo returning serialized compensating [`canvas_core::Op`]s as JSON.
+    ///
+    /// # Errors
+    /// Returns a descriptive error string if the active project is missing or redo fails.
+    pub fn redo_str(&mut self) -> Result<String, String> {
+        let envelopes = self
+            .workspace
+            .redo(&self.active_id)
+            .map_err(|e| format!("redo failed: {e}"))?;
+        let ops: Vec<canvas_core::Op> = envelopes.into_iter().map(|env| env.op).collect();
+        serde_json::to_string(&ops).map_err(|e| format!("redo serialization failed: {e}"))
+    }
 }
 
 #[wasm_bindgen]
@@ -367,6 +393,48 @@ impl CanvasEngine {
             entry.mark_save_error();
         }
     }
+
+    /// Begins a local undo transaction on the active project.
+    pub fn begin_transaction(&mut self) {
+        let _ = self.workspace.begin_transaction(&self.active_id);
+    }
+
+    /// Commits the current local undo transaction on the active project.
+    pub fn commit_transaction(&mut self) -> bool {
+        self.workspace
+            .commit_transaction(&self.active_id)
+            .unwrap_or(false)
+    }
+
+    /// Undoes the latest local transaction on the active project, returning compensating [`canvas_core::Op`]s JSON.
+    ///
+    /// # Errors
+    /// Returns a JS string error if undo fails.
+    pub fn undo_json(&mut self) -> Result<String, JsValue> {
+        self.undo_str().map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Redoes the latest undone local transaction on the active project, returning compensating [`canvas_core::Op`]s JSON.
+    ///
+    /// # Errors
+    /// Returns a JS string error if redo fails.
+    pub fn redo_json(&mut self) -> Result<String, JsValue> {
+        self.redo_str().map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Returns the number of committed local undo steps in the active project.
+    #[must_use]
+    pub fn undo_depth(&self) -> usize {
+        self.active_entry()
+            .map_or(0, |entry| entry.doc.undo_depth())
+    }
+
+    /// Returns the number of local redo steps in the active project.
+    #[must_use]
+    pub fn redo_depth(&self) -> usize {
+        self.active_entry()
+            .map_or(0, |entry| entry.doc.redo_depth())
+    }
 }
 
 #[cfg(test)]
@@ -432,5 +500,33 @@ mod tests {
 
         let list = engine.list_projects_str();
         assert!(matches!(list, Ok(ref s) if s.contains("proj-1") && s.contains("proj-2")));
+    }
+
+    #[test]
+    fn transaction_grouped_undo_and_redo_over_wasm_str() {
+        let mut engine = CanvasEngine::new(1);
+        let create_cmd = r#"{"CreateNode":{"kind":"Rectangle","x":10.0,"y":20.0,"width":100.0,"height":80.0,"z_index":1}}"#;
+        assert!(engine.dispatch_command_str(create_cmd).is_ok());
+
+        engine.begin_transaction();
+        assert!(engine
+            .dispatch_command_str(r#"{"MoveNode":{"id":{"client":1,"seq":1},"x":35.0,"y":45.0}}"#)
+            .is_ok());
+        assert!(engine
+            .dispatch_command_str(r#"{"MoveNode":{"id":{"client":1,"seq":1},"x":80.0,"y":95.0}}"#)
+            .is_ok());
+        assert!(engine.commit_transaction());
+        assert_eq!(engine.undo_depth(), 2);
+
+        let undone = engine.undo_str();
+        assert!(matches!(undone, Ok(ref s) if s.contains("MoveNode")));
+        assert_eq!(engine.redo_depth(), 1);
+        let nodes_after_undo = engine.visible_nodes_str();
+        assert!(matches!(nodes_after_undo, Ok(ref s) if s.contains("\"x\":10.0,\"y\":20.0")));
+
+        let redone = engine.redo_str();
+        assert!(matches!(redone, Ok(ref s) if s.contains("MoveNode")));
+        let nodes_after_redo = engine.visible_nodes_str();
+        assert!(matches!(nodes_after_redo, Ok(ref s) if s.contains("\"x\":80.0,\"y\":95.0")));
     }
 }

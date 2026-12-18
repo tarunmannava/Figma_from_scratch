@@ -102,6 +102,52 @@ impl ProjectEntry {
         Ok(applied)
     }
 
+    /// Begins or nests a local transaction on this project's document.
+    pub fn begin_transaction(&mut self) {
+        self.doc.begin_transaction();
+    }
+
+    /// Commits the active local transaction on this project's document.
+    pub fn commit_transaction(&mut self) -> bool {
+        self.doc.commit_transaction()
+    }
+
+    /// Undoes the latest local transaction and returns compensating envelopes.
+    ///
+    /// # Errors
+    /// Returns [`CoreError`] if compensating operations fail validation.
+    pub fn undo(&mut self) -> Result<Vec<ProjectEnvelope>, CoreError> {
+        let ops = self.doc.undo()?;
+        if !ops.is_empty() {
+            self.recompute_dirty_status();
+        }
+        Ok(ops
+            .into_iter()
+            .map(|op| ProjectEnvelope {
+                project_id: self.id.clone(),
+                op,
+            })
+            .collect())
+    }
+
+    /// Redoes the most recently undone local transaction and returns compensating envelopes.
+    ///
+    /// # Errors
+    /// Returns [`CoreError`] if compensating operations fail validation.
+    pub fn redo(&mut self) -> Result<Vec<ProjectEnvelope>, CoreError> {
+        let ops = self.doc.redo()?;
+        if !ops.is_empty() {
+            self.recompute_dirty_status();
+        }
+        Ok(ops
+            .into_iter()
+            .map(|op| ProjectEnvelope {
+                project_id: self.id.clone(),
+                op,
+            })
+            .collect())
+    }
+
     /// Transitions status to [`SaveStatus::Saving`] when persistence begins.
     pub fn mark_saving(&mut self) {
         self.save_status = SaveStatus::Saving;
@@ -236,6 +282,55 @@ impl WorkspaceStore {
             .get_mut(&envelope.project_id)
             .ok_or(CoreError::ProjectNotFound)?;
         entry.apply_envelope(envelope)
+    }
+
+    /// Begins a local transaction in `project_id`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ProjectNotFound`] if the project does not exist.
+    pub fn begin_transaction(&mut self, project_id: &ProjectId) -> Result<(), CoreError> {
+        let entry = self
+            .projects
+            .get_mut(project_id)
+            .ok_or(CoreError::ProjectNotFound)?;
+        entry.begin_transaction();
+        Ok(())
+    }
+
+    /// Commits the active local transaction in `project_id`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ProjectNotFound`] if the project does not exist.
+    pub fn commit_transaction(&mut self, project_id: &ProjectId) -> Result<bool, CoreError> {
+        let entry = self
+            .projects
+            .get_mut(project_id)
+            .ok_or(CoreError::ProjectNotFound)?;
+        Ok(entry.commit_transaction())
+    }
+
+    /// Undoes the latest local transaction in `project_id`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ProjectNotFound`] or core undo errors.
+    pub fn undo(&mut self, project_id: &ProjectId) -> Result<Vec<ProjectEnvelope>, CoreError> {
+        let entry = self
+            .projects
+            .get_mut(project_id)
+            .ok_or(CoreError::ProjectNotFound)?;
+        entry.undo()
+    }
+
+    /// Redoes the latest undone local transaction in `project_id`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ProjectNotFound`] or core redo errors.
+    pub fn redo(&mut self, project_id: &ProjectId) -> Result<Vec<ProjectEnvelope>, CoreError> {
+        let entry = self
+            .projects
+            .get_mut(project_id)
+            .ok_or(CoreError::ProjectNotFound)?;
+        entry.redo()
     }
 
     /// Returns deterministic ordered summaries for all projects.

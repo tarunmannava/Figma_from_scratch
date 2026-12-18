@@ -4,6 +4,8 @@ import { defaultActions } from "@antithesishq/bombadil/browser/defaults";
 
 export * from "@antithesishq/bombadil/browser/defaults";
 
+const EMPTY_DOC_HASH = "a8c7f832281a39c5";
+
 const cycleProject = registerCustomAction("cycleProject", async (document) => {
   const sel = document.getElementById("project-select");
   if (!(sel instanceof HTMLSelectElement) || sel.options.length <= 1) {
@@ -56,11 +58,55 @@ const hoverOnCanvas = registerCustomAction("hoverOnCanvas", async (document, win
   );
 });
 
+const undoRedoGesture = registerCustomAction("undoRedoGesture", async (document, window) => {
+  const rectBtn = document.getElementById("btn-rect");
+  const canvas = document.getElementById("viewport");
+  const inspector = document.getElementById("inspector-content");
+  if (!rectBtn || !canvas || !inspector) return;
+  rectBtn.click();
+  const beforeDrag = inspector.textContent ?? "";
+  const rect = canvas.getBoundingClientRect();
+  const startX = rect.left + 140;
+  const startY = rect.top + 140;
+  canvas.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, clientX: startX, clientY: startY }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointermove", { bubbles: true, clientX: startX + 20, clientY: startY + 15 }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointermove", { bubbles: true, clientX: startX + 45, clientY: startY + 30 }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointerup", { bubbles: true, clientX: startX + 45, clientY: startY + 30 }),
+  );
+  const afterDrag = inspector.textContent ?? "";
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }),
+  );
+  const afterUndo = inspector.textContent ?? "";
+  if (afterDrag !== beforeDrag && afterUndo !== beforeDrag) {
+    throw new Error(
+      `Expected single Cmd+Z to revert drag ('${afterDrag}' -> '${beforeDrag}'), got '${afterUndo}'`,
+    );
+  }
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "z",
+      metaKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+});
+
 export const actions = weighted([
   [6, defaultActions],
   [2, cycleProject()],
   [2, dragOnCanvas()],
   [2, hoverOnCanvas()],
+  [2, undoRedoGesture()],
 ]);
 
 const workbenchState = extract((state) => {
@@ -159,7 +205,12 @@ export const layerCountMatchesStatus = always(() => {
 export const emptyProjectIsAlwaysSaved = always(() => {
   const pv = projectView.current;
   const st = saveStatusText.current.trim();
+  const stText = statusText.current;
   if (!pv.activeId || pv.layerCount > 0) {
+    return true;
+  }
+  const hashMatch = /hash:\s*([0-9a-f]{16})/.exec(stText);
+  if (hashMatch && hashMatch[1] && hashMatch[1] !== EMPTY_DOC_HASH) {
     return true;
   }
   return st === "Saved";

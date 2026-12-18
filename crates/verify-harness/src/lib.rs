@@ -248,6 +248,247 @@ pub fn run_dst_reparent_cycle_freedom_simulation(
     })
 }
 
+fn setup_undo_redo_replicas(
+    client_count: usize,
+    rng: &mut SeededRng,
+) -> Option<(Vec<Document>, NodeId, Vec<NodeId>)> {
+    let mut replicas: Vec<Document> = (1..=client_count)
+        .map(|i| Document::new(ClientId(i as u64)))
+        .collect();
+    let mut network_queue: Vec<Op> = Vec::new();
+    let mut exclusive_ids: Vec<NodeId> = Vec::with_capacity(client_count);
+
+    let shared_create = replicas[0]
+        .dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 50.0,
+            y: 50.0,
+            width: 120.0,
+            height: 90.0,
+            z_index: 1,
+        })
+        .ok()?;
+    let OpPayload::CreateNode { id: shared_id, .. } = shared_create.payload else {
+        return None;
+    };
+    network_queue.push(shared_create);
+
+    for (idx, doc) in replicas.iter_mut().enumerate() {
+        let op = doc
+            .dispatch(&Command::CreateNode {
+                kind: NodeKind::Ellipse,
+                x: f64::from(u32::try_from((idx + 1) * 100).unwrap_or(100)),
+                y: 200.0,
+                width: 80.0,
+                height: 80.0,
+                z_index: i64::try_from(idx + 2).unwrap_or(2),
+            })
+            .ok()?;
+        if let OpPayload::CreateNode { id, .. } = op.payload {
+            exclusive_ids.push(id);
+        }
+        network_queue.push(op);
+    }
+
+    if !deliver_shuffled_ops_acyclic(&mut replicas, &network_queue, rng) {
+        return None;
+    }
+    Some((replicas, shared_id, exclusive_ids))
+}
+
+fn run_concurrent_drag_rounds(
+    replicas: &mut [Document],
+    shared_id: NodeId,
+    exclusive_ids: &[NodeId],
+    rounds: usize,
+    rng: &mut SeededRng,
+) -> Option<(Vec<Op>, Option<[f64; 2]>)> {
+    let mut network_queue = Vec::new();
+    let mut client0_prev_exclusive_pos = replicas[0]
+        .scene
+        .nodes
+        .get(&exclusive_ids[0])
+        .map(|r| r.position.value);
+
+    for round in 0..rounds {
+        for (idx, doc) in replicas.iter_mut().enumerate() {
+            if idx == 0 && round + 1 == rounds {
+                client0_prev_exclusive_pos = doc
+                    .scene
+                    .nodes
+                    .get(&exclusive_ids[0])
+                    .map(|r| r.position.value);
+            }
+            doc.begin_transaction();
+            for step in 1..=3 {
+                let target_x =
+                    f64::from(u32::try_from((idx + 1) * 100 + round * 30 + step * 7).unwrap_or(0));
+                let target_y = f64::from(u32::try_from(200 + round * 25 + step * 5).unwrap_or(0));
+                if let Ok(op) = doc.dispatch(&Command::MoveNode {
+                    id: exclusive_ids[idx],
+                    x: target_x,
+                    y: target_y,
+                }) {
+                    network_queue.push(op.clone());
+                    if rng.next_u64().is_multiple_of(3) {
+                        network_queue.push(op);
+                    }
+                }
+            }
+            if rng.next_u64().is_multiple_of(2) {
+                let sx = f64::from(u32::try_from(60 + idx * 40 + round * 17).unwrap_or(60));
+                let sy = f64::from(u32::try_from(60 + idx * 35 + round * 19).unwrap_or(60));
+                if let Ok(op) = doc.dispatch(&Command::MoveNode {
+                    id: shared_id,
+                    x: sx,
+                    y: sy,
+                }) {
+                    network_queue.push(op);
+                }
+            } else {
+                let sw = f64::from(u32::try_from(120 + idx * 20 + round * 11).unwrap_or(120));
+                let sh = f64::from(u32::try_from(90 + idx * 15 + round * 9).unwrap_or(90));
+                if let Ok(op) = doc.dispatch(&Command::ResizeNode {
+                    id: shared_id,
+                    width: sw,
+                    height: sh,
+                }) {
+                    network_queue.push(op);
+                }
+            }
+            let _ = doc.commit_transaction();
+        }
+    }
+
+    if !deliver_shuffled_ops_acyclic(replicas, &network_queue, rng) {
+        return None;
+    }
+    Some((network_queue, client0_prev_exclusive_pos))
+}
+
+fn verify_client0_undo_isolation(
+    doc: &mut Document,
+    shared_id: NodeId,
+    exclusive_ids: &[NodeId],
+    client0_prev_exclusive_pos: Option<[f64; 2]>,
+) -> Option<Vec<Op>> {
+    let other_exclusive_before: Vec<_> = exclusive_ids
+        .iter()
+        .skip(1)
+        .map(|id| doc.scene.nodes.get(id).map(canvas_core::NodeRecord::bounds))
+        .collect();
+    let shared_pos_owner_is_remote = doc
+        .scene
+        .nodes
+        .get(&shared_id)
+        .and_then(|r| r.position.stamp)
+        .is_some_and(|s| s.client != ClientId(1));
+    let shared_pos_before = doc.scene.nodes.get(&shared_id).map(|r| r.position.value);
+    let shared_size_owner_is_remote = doc
+        .scene
+        .nodes
+        .get(&shared_id)
+        .and_then(|r| r.size.stamp)
+        .is_some_and(|s| s.client != ClientId(1));
+    let shared_size_before = doc.scene.nodes.get(&shared_id).map(|r| r.size.value);
+
+    let undo_ops = doc.undo().ok()?;
+    if doc
+        .scene
+        .nodes
+        .get(&exclusive_ids[0])
+        .map(|r| r.position.value)
+        != client0_prev_exclusive_pos
+    {
+        return None;
+    }
+    for (idx, id) in exclusive_ids.iter().skip(1).enumerate() {
+        if doc.scene.nodes.get(id).map(canvas_core::NodeRecord::bounds)
+            != other_exclusive_before[idx]
+        {
+            return None;
+        }
+    }
+    if shared_pos_owner_is_remote
+        && doc.scene.nodes.get(&shared_id).map(|r| r.position.value) != shared_pos_before
+    {
+        return None;
+    }
+    if shared_size_owner_is_remote
+        && doc.scene.nodes.get(&shared_id).map(|r| r.size.value) != shared_size_before
+    {
+        return None;
+    }
+    Some(undo_ops)
+}
+
+/// Runs a seeded DST simulation of transaction-grouped per-user Undo/Redo under
+/// concurrent multi-client edits, shuffled delivery, and duplicate packets.
+///
+/// Verifies:
+/// 1. Multi-step drag transactions revert in a single `undo()` and restore on `redo()`.
+/// 2. `undo()` never modifies nodes owned by other clients or clobbers winning concurrent
+///    remote edits on shared nodes.
+/// 3. All replicas converge to the identical `state_hash()` and `visible_nodes()` after
+///    out-of-order / duplicate delivery of compensating inverse ops.
+#[must_use]
+pub fn run_dst_undo_redo_isolation_simulation(
+    seed: u64,
+    client_count: usize,
+    rounds: usize,
+) -> bool {
+    if client_count < 2 || rounds == 0 {
+        return true;
+    }
+
+    let mut rng = SeededRng::new(seed);
+    let Some((mut replicas, shared_id, exclusive_ids)) =
+        setup_undo_redo_replicas(client_count, &mut rng)
+    else {
+        return false;
+    };
+    let Some((_, client0_prev_exclusive_pos)) =
+        run_concurrent_drag_rounds(&mut replicas, shared_id, &exclusive_ids, rounds, &mut rng)
+    else {
+        return false;
+    };
+
+    let Some(undo_ops) = verify_client0_undo_isolation(
+        &mut replicas[0],
+        shared_id,
+        &exclusive_ids,
+        client0_prev_exclusive_pos,
+    ) else {
+        return false;
+    };
+
+    let mut network_queue = Vec::new();
+    for op in undo_ops {
+        network_queue.push(op.clone());
+        network_queue.push(op);
+    }
+    if rng.next_u64().is_multiple_of(2) {
+        let Ok(redo_ops) = replicas[0].redo() else {
+            return false;
+        };
+        for op in redo_ops {
+            network_queue.push(op);
+        }
+    }
+
+    if !deliver_shuffled_ops_acyclic(&mut replicas, &network_queue, &mut rng) {
+        return false;
+    }
+
+    let expected_hash = replicas[0].state_hash();
+    let expected_visible = replicas[0].scene.visible_nodes();
+    replicas.iter().all(|doc| {
+        doc.scene.is_acyclic()
+            && doc.state_hash() == expected_hash
+            && doc.scene.visible_nodes() == expected_visible
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,6 +761,60 @@ mod tests {
             prop_assert!(mv.is_ok());
             let h2 = doc.state_hash();
             prop_assert_ne!(h1, h2);
+        }
+
+        #[test]
+        fn prop_dst_undo_redo_always_converges_and_isolates(
+            seed in any::<u64>(),
+            clients in 2usize..=4,
+            rounds in 2usize..=5,
+        ) {
+            prop_assert!(run_dst_undo_redo_isolation_simulation(seed, clients, rounds));
+        }
+
+        #[test]
+        fn prop_transaction_drag_undoes_in_one_step(
+            steps in prop::collection::vec((-500.0f64..500.0f64, -500.0f64..500.0f64), 2..15),
+        ) {
+            let mut doc = Document::new(ClientId(1));
+            let create = doc.dispatch(&Command::CreateNode {
+                kind: NodeKind::Rectangle,
+                x: 10.0,
+                y: 20.0,
+                width: 80.0,
+                height: 60.0,
+                z_index: 1,
+            });
+            prop_assert!(create.is_ok());
+            let id = NodeId { client: ClientId(1), seq: 1 };
+
+            doc.begin_transaction();
+            for &(x, y) in &steps {
+                let mv_res = doc.dispatch(&Command::MoveNode { id, x, y });
+                prop_assert!(mv_res.is_ok());
+            }
+            let committed = doc.commit_transaction();
+            let last_step = steps.last().copied().unwrap_or((10.0, 20.0));
+            let moved_net = (last_step.0 - 10.0).abs() > f64::EPSILON
+                || (last_step.1 - 20.0).abs() > f64::EPSILON;
+            prop_assert_eq!(committed, moved_net);
+
+            if committed {
+                prop_assert_eq!(doc.undo_depth(), 2);
+                let undo_res = doc.undo();
+                prop_assert!(undo_res.is_ok());
+                prop_assert_eq!(
+                    doc.scene.nodes.get(&id).map(|r| r.position.value),
+                    Some([10.0, 20.0])
+                );
+
+                let redo_res = doc.redo();
+                prop_assert!(redo_res.is_ok());
+                prop_assert_eq!(
+                    doc.scene.nodes.get(&id).map(|r| r.position.value),
+                    Some([last_step.0, last_step.1])
+                );
+            }
         }
     }
 }

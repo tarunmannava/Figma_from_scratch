@@ -69,6 +69,18 @@ export type Command =
       DeleteNode: {
         id: NodeId;
       };
+    }
+  | {
+      RestoreNode: {
+        id: NodeId;
+      };
+    }
+  | {
+      ReparentNode: {
+        id: NodeId;
+        parent: NodeId | null;
+        order: string;
+      };
     };
 
 export interface OpId {
@@ -101,6 +113,18 @@ export type OpPayload =
   | {
       DeleteNode: {
         id: NodeId;
+      };
+    }
+  | {
+      RestoreNode: {
+        id: NodeId;
+      };
+    }
+  | {
+      ReparentNode: {
+        id: NodeId;
+        parent: NodeId | null;
+        order: string;
       };
     };
 
