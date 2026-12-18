@@ -648,6 +648,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 045 — Selected Frame Drags With Its Children (T029 hotfix)
+- **Status**: Verified live; `make check` passed.
+- **Goal**: Fix the user report that clicking a frame when zoomed in selects a child but never moves the frame.
+- **Verification Run**:
+  - `npm --prefix web run lint && npm --prefix web run typecheck`; `make check`.
+  - Live editor at 246% zoom: with `Screen` selected in Layers, a centre-canvas drag (`buttons: 1`) moved it `20,16 → 61,36` \(((100,50)/2.46 \approx (41,20))\) with selection staying on `Screen`; undo restored `20,16`.
+- **What Verification Caught / Observed**:
+  - A frame's interior is entirely covered by its children, so hit-testing always grabbed a child; layout-pinned children snap back under `apply_stack_layout`, and free children of a moved frame were left behind because `MoveNode` moves one node.
+  - Synthetic drag events need `buttons: 1`: the window `pointermove` handler correctly releases a drag when no button is held.
+- **How We Improved**:
+  - In `app.ts`, a selected Frame now wins hit-testing inside its own bounds, frames can be grabbed by the title strip above their top edge, and dragging a Frame co-moves its free-layout descendants in the same undo transaction (layout-carried descendants follow via layout translation, so they are excluded to avoid double moves).
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

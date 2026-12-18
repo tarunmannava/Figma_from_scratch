@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 8 — Close the Catch-Up Seam, Text & Zoom Fidelity",
   "max_critic_retries": 3,
-  "tasks_since_retro": 3,
+  "tasks_since_retro": 4,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -64,5 +64,23 @@
   "next_sprint": {
     "name": "Sprint 9 — Phase 4: Vector Paths, Renderer Batching & Release Fuzzing (candidates, detail at next retrospective)",
     "tasks": []
-  }
+  },
+  "hotfixes": [
+    {
+      "id": "T029",
+      "feature_id": "F1.2",
+      "title": "Dragging a selected frame moves it and its children, even when zoomed in",
+      "status": "done",
+      "retry_count": 0,
+      "files_scope": [
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "With a Frame selected in Layers, dragging inside it at high zoom moves the frame and its children together",
+        "Dragging a frame by its title area above the frame also moves it",
+        "Bombadil still passes its canvas gestures with visible controls"
+      ]
+    }
+  ]
 }

@@ -69,6 +69,8 @@ export function mountCanvasApp(
         lastY: number;
         lastW: number;
         lastH: number;
+        /** Descendants co-moved with a dragged frame (T029). */
+        subtree?: { id: NodeId; origX: number; origY: number }[];
       };
 
   let nextProjectNum = 2;
@@ -721,22 +723,56 @@ export function mountCanvasApp(
       ? snap.nodes.find((n) => n.id.client === hitId.client && n.id.seq === hitId.seq)
       : undefined;
 
-    if (hitNode) {
-      selectedIds.set(pid, hitNode.id);
+    // Drag target (T029): a selected Frame wins over its own children, so a
+    // frame chosen in Layers can be dragged from anywhere inside it — at
+    // high zoom its interior is entirely covered by (often layout-pinned)
+    // children, which otherwise steal every drag and snap back. Without a
+    // hit, a frame can also be grabbed by its title strip above its top
+    // edge. Children stay selectable whenever their frame is not selected.
+    let dragNode = hitNode;
+    if (
+      selectedNode?.kind === "Frame" &&
+      hitNode &&
+      world.x >= selectedNode.bounds.x &&
+      world.x <= selectedNode.bounds.x + selectedNode.bounds.width &&
+      world.y >= selectedNode.bounds.y &&
+      world.y <= selectedNode.bounds.y + selectedNode.bounds.height &&
+      (sameNodeId(hitNode.id, selectedNode.id) ||
+        isDescendant(snap.nodes, selectedNode.id, hitNode.id))
+    ) {
+      dragNode = selectedNode;
+    } else if (!hitNode) {
+      const titleHeight = 24 / camera.zoom;
+      dragNode = [...snap.nodes]
+        .reverse()
+        .find(
+          (n) =>
+            n.kind === "Frame" &&
+            world.x >= n.bounds.x &&
+            world.x <= n.bounds.x + n.bounds.width &&
+            world.y >= n.bounds.y - titleHeight &&
+            world.y < n.bounds.y,
+        );
+    }
+
+    if (dragNode) {
+      selectedIds.set(pid, dragNode.id);
       bridge.beginTransaction();
       drag = {
         mode: "moving",
-        nodeId: hitNode.id,
+        nodeId: dragNode.id,
         startWorldX: world.x,
         startWorldY: world.y,
-        origX: hitNode.bounds.x,
-        origY: hitNode.bounds.y,
-        origW: hitNode.bounds.width,
-        origH: hitNode.bounds.height,
-        lastX: hitNode.bounds.x,
-        lastY: hitNode.bounds.y,
-        lastW: hitNode.bounds.width,
-        lastH: hitNode.bounds.height,
+        origX: dragNode.bounds.x,
+        origY: dragNode.bounds.y,
+        origW: dragNode.bounds.width,
+        origH: dragNode.bounds.height,
+        lastX: dragNode.bounds.x,
+        lastY: dragNode.bounds.y,
+        lastW: dragNode.bounds.width,
+        lastH: dragNode.bounds.height,
+        subtree:
+          dragNode.kind === "Frame" ? collectSubtreeOrigins(snap.nodes, dragNode.id) : undefined,
       };
       redraw();
       return;
@@ -800,6 +836,16 @@ export function mountCanvasApp(
             y: nextY,
           },
         });
+        // Frames carry their whole subtree with them (T029).
+        for (const child of drag.subtree ?? []) {
+          bridge.dispatch({
+            MoveNode: {
+              id: child.id,
+              x: Math.round(child.origX + dwx),
+              y: Math.round(child.origY + dwy),
+            },
+          });
+        }
         redraw();
       }
     } else if (drag.mode === "resizing") {
@@ -1475,6 +1521,43 @@ function placeInside(
     x: host.bounds.x + pad,
     y: host.bounds.y + pad + children * (height + 8),
   };
+}
+
+function sameNodeId(a: NodeId, b: NodeId): boolean {
+  return a.client === b.client && a.seq === b.seq;
+}
+
+function collectSubtreeOrigins(
+  nodes: readonly VisibleNode[],
+  rootId: NodeId,
+): { id: NodeId; origX: number; origY: number }[] {
+  const byId = new Map<string, VisibleNode>();
+  for (const n of nodes) {
+    byId.set(nodeKey(n.id), n);
+  }
+  // Descendants under a Stack/Row ancestor already follow the dragged frame
+  // through layout translation; only free-layout descendants need a stored
+  // move, otherwise they would be moved twice.
+  const carriedByLayout = (node: VisibleNode): boolean => {
+    let current: VisibleNode | undefined = node;
+    while (current && !sameNodeId(current.id, rootId)) {
+      if (!current.parent) {
+        return false;
+      }
+      const parent = byId.get(nodeKey(current.parent));
+      if (parent && parent.layout !== "None") {
+        return true;
+      }
+      current = parent;
+    }
+    return false;
+  };
+  return nodes
+    .filter(
+      (n) =>
+        !sameNodeId(n.id, rootId) && isDescendant(nodes, rootId, n.id) && !carriedByLayout(n),
+    )
+    .map((n) => ({ id: n.id, origX: n.bounds.x, origY: n.bounds.y }));
 }
 
 function isDescendant(nodes: readonly VisibleNode[], ancestor: NodeId, nodeId: NodeId): boolean {
