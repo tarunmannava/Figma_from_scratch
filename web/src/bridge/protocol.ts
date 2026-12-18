@@ -70,3 +70,96 @@ export type Command =
         id: NodeId;
       };
     };
+
+export interface OpId {
+  clock: number;
+  client: number;
+}
+
+export type OpPayload =
+  | {
+      CreateNode: {
+        id: NodeId;
+        kind: NodeKind;
+        position: [number, number];
+        size: [number, number];
+        z_index: number;
+      };
+    }
+  | {
+      MoveNode: {
+        id: NodeId;
+        position: [number, number];
+      };
+    }
+  | {
+      ResizeNode: {
+        id: NodeId;
+        size: [number, number];
+      };
+    }
+  | {
+      DeleteNode: {
+        id: NodeId;
+      };
+    };
+
+export interface Op {
+  id: OpId;
+  payload: OpPayload;
+}
+
+export interface ProjectEnvelope {
+  project_id: string;
+  op: Op;
+}
+
+export interface ProjectListResponse {
+  projects: ProjectSummary[];
+}
+
+export interface CreateProjectRequest {
+  id: string;
+  name: string;
+}
+
+export interface ProjectDetailResponse {
+  project: ProjectSummary;
+  visible_nodes: VisibleNode[];
+}
+
+export interface CreateSnapshotRequest {
+  label: string;
+}
+
+export interface CreateSnapshotResponse {
+  version_id: number;
+  state_hash: string;
+}
+
+export interface WsAckResponse {
+  kind: "ack";
+  project_id: string;
+  head_seq: number;
+  state_hash: string;
+  ack_hash?: string;
+  newly_applied: boolean;
+}
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+}
+
+export interface WsErrorResponse {
+  error: ApiErrorBody;
+}
+
+export type WsServerMessage = WsAckResponse | WsErrorResponse | Op;
+
+export type SyncConnectionState = "disconnected" | "connecting" | "connected" | "error";
+
+export interface SyncSessionConfig {
+  baseUrl: string;
+  token: string;
+}

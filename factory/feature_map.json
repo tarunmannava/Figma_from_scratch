@@ -254,12 +254,33 @@
       "day_range": [12, 18],
       "title": "Per-Project CRDT Snapshot Compaction, Reconnect Catch-Up & Presence Cursors",
       "owner": "crates/collab-server",
-      "status": "planned",
-      "paths": [],
-      "test_paths": [],
-      "test_commands": [],
-      "required_symbols": [],
-      "verification_gates": ["dst_simulation", "integration_smoke"]
+      "status": "scaffolded",
+      "paths": [
+        "web/src/bridge/protocol.ts",
+        "web/src/bridge/engine.ts",
+        "web/src/bridge/sync.ts",
+        "web/src/ui/app.ts"
+      ],
+      "test_paths": [
+        "web/tests/contract/sync_scenarios.ts",
+        "web/tests/contract/sync_contract.mjs",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "test_commands": [
+        "npm --prefix web run lint",
+        "npm --prefix web run typecheck",
+        "npm --prefix web run build",
+        "node web/tests/contract/sync_contract.mjs",
+        "bash scripts/run_bombadil_smoke.sh"
+      ],
+      "required_symbols": [
+        "class CollabSyncClient",
+        "interface WsAckResponse",
+        "applyProjectEnvelopeJson",
+        "runSyncScenarios",
+        "activeOptionDirtyMarkerMatchesSaveStatus"
+      ],
+      "verification_gates": ["dst_simulation", "integration_smoke", "typecheck", "boundary_lint", "bombadil_ui"]
     },
     {
       "id": "F2.2",

@@ -1,5 +1,6 @@
 import { CanvasBridge } from "../bridge/engine";
 import type { Camera, NodeId, ProjectSummary, SaveStatus, VisibleNode } from "../bridge/protocol";
+import { CollabSyncClient } from "../bridge/sync";
 import { renderScene } from "../renderer/canvas2d";
 
 export interface WorkbenchDom {
@@ -16,11 +17,29 @@ export interface WorkbenchDom {
   ellipseButton: HTMLButtonElement;
 }
 
-export function mountCanvasApp(bridge: CanvasBridge, dom: WorkbenchDom): void {
+export interface MountCanvasOptions {
+  sync?: CollabSyncClient;
+}
+
+export function mountCanvasApp(
+  bridge: CanvasBridge,
+  dom: WorkbenchDom,
+  options?: MountCanvasOptions,
+): void {
   const ctx = dom.canvas.getContext("2d");
   if (!ctx) {
     throw new Error("Canvas2D context unavailable");
   }
+
+  const params = new URLSearchParams(window.location.search);
+  const queryServer = params.get("server")?.trim() ?? "";
+  const queryToken = params.get("token")?.trim() ?? "";
+  const queryProject = params.get("project")?.trim() || undefined;
+  const sync =
+    options?.sync ??
+    (queryServer.length > 0 && queryToken.length > 0
+      ? new CollabSyncClient(bridge, { baseUrl: queryServer, token: queryToken })
+      : null);
 
   const cameras = new Map<string, Camera>();
   const selectedIds = new Map<string, NodeId | null>();
@@ -87,23 +106,46 @@ export function mountCanvasApp(bridge: CanvasBridge, dom: WorkbenchDom): void {
   };
 
   dom.projectSelectEl.addEventListener("change", () => {
-    if (dom.projectSelectEl.value) {
-      bridge.selectProject(dom.projectSelectEl.value);
+    const selectedId = dom.projectSelectEl.value;
+    if (selectedId) {
+      bridge.selectProject(selectedId);
       redraw();
+      if (sync) {
+        void sync.loadProject(selectedId).catch(() => {
+          bridge.markSaveError(selectedId);
+          redraw();
+        });
+      }
     }
   });
 
   dom.newProjectButton.addEventListener("click", () => {
     const num = nextProjectNum++;
-    const snap = bridge.createProject(`proj-${num}`, `Project ${num}`);
+    const id = `proj-${num}`;
+    const name = `Project ${num}`;
+    const snap = bridge.createProject(id, name);
     selectedIds.set(snap.activeProject.id, null);
     redraw();
+    if (sync) {
+      void sync.createProject(id, name).catch(() => {
+        bridge.markSaveError(id);
+        redraw();
+      });
+    }
   });
 
   dom.saveButton.addEventListener("click", () => {
     bridge.saveActiveProject();
     redraw();
   });
+
+  if (sync) {
+    sync.onUpdate(() => redraw());
+    void sync.bootstrap(queryProject).catch(() => {
+      bridge.markSaveError();
+      redraw();
+    });
+  }
 
   dom.rectButton.addEventListener("click", () => {
     const snapBefore = bridge.snapshot();

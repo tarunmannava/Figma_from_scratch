@@ -190,6 +190,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 015 — `T006` (`F2.1` Slice 1): Web REST/WS Sync Client & Server-Backed `SaveStatus`
+- **Status**: Verified & committed (`T006` PASS, attempt 1/3)
+- **Goal**: Connect `CanvasBridge` (`web/src/bridge/engine.ts`) to `collab-server`'s `/api/v1/projects` and `/ws/v1/projects/:id` contracts via `CollabSyncClient` (`web/src/bridge/sync.ts`), wire `?server=&token=` sync bootstrap into `web/src/ui/app.ts`, enforce `Saving -> Saved` strictly on server `ack_hash` match (`SaveError` on disconnect), and prove multi-client convergence + cross-project isolation.
+- **Verification Run**:
+  - `zsh -lc 'make check'` (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+  - `node web/tests/contract/sync_contract.mjs` (bundles `sync_scenarios.ts` against compiled `canvas_wasm`: tests Bearer auth rejection, `/api/v1/projects` CRUD, multi-client `/ws/v1/projects/:id` convergence, `proj-b` isolation, mismatched `ack_hash` prevention of `Saved`, disconnect `SaveError` fallback & reconnect recovery, and `Viewer`/`ClientId` spoofing rejection)
+  - `bash scripts/run_bombadil_smoke.sh` (verifies `activeOptionDirtyMarkerMatchesSaveStatus` alongside all existing UI invariants)
+- **What Verification Caught / Observed**:
+  - `make check` passed on attempt 1 with `0` catches (`[]`). Critic review noted for upcoming `F2.1` server tasks that native browser `WebSocket` cannot send custom `Authorization` headers and `GET /api/v1/projects/:id` currently returns `visible_nodes` rather than op replay history for late joiners.
+- **How We Improved**:
+  - Added project-scoped `SaveStatus` transitions (`markSaving`, `ackSaved`, `markSaveError`) and `applyProjectEnvelopeJson` in `CanvasBridge`, queued/in-flight op tracking with `64 KiB` frame bounds in `CollabSyncClient`, and registered `F2.1` gates in `factory/feature_map.json`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

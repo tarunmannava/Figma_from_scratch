@@ -79,11 +79,15 @@ const saveStatusText = extract((state) => {
 const projectView = extract((state) => {
   const sel = state.document.getElementById("project-select");
   const activeId = sel instanceof HTMLSelectElement ? sel.value : "";
+  const activeLabel =
+    sel instanceof HTMLSelectElement && sel.selectedIndex >= 0
+      ? (sel.options[sel.selectedIndex]?.textContent ?? "")
+      : "";
   const optionCount = sel instanceof HTMLSelectElement ? sel.options.length : 0;
   const layerCount = state.document.querySelectorAll("#layers-list li").length;
   const selectedCount = state.document.querySelectorAll("#layers-list .is-selected").length;
   const inspectorText = state.document.getElementById("inspector-content")?.textContent ?? "";
-  return { activeId, optionCount, layerCount, selectedCount, inspectorText };
+  return { activeId, activeLabel, optionCount, layerCount, selectedCount, inspectorText };
 });
 
 export const workbenchMountsWithWasm = eventually(() => {
@@ -141,6 +145,16 @@ export const emptyProjectIsAlwaysSaved = always(() => {
     return true;
   }
   return st === "Saved";
+});
+
+export const activeOptionDirtyMarkerMatchesSaveStatus = always(() => {
+  const pv = projectView.current;
+  const st = saveStatusText.current.trim();
+  if (!pv.activeId || !pv.activeLabel) {
+    return true;
+  }
+  const hasMarker = pv.activeLabel.endsWith(" *");
+  return st === "Saved" ? !hasMarker : hasMarker;
 });
 
 export const layersAndInspectorSync = always(() => {
