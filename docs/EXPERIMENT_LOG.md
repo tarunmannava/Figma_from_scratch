@@ -180,6 +180,16 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 014 — CI Outer Loop: Cross-Platform Bombadil, Artifacts & Nightly Extended Fuzzing
+- **Status**: Ready to commit & push
+- **Goal**: Upgrade `scripts/run_bombadil_smoke.sh` and `.github/workflows/factory.yml` so Linux CI and macOS local both run headless Bombadil UI property fuzzing, upload `factory/reports/` traces/screenshots, and schedule nightly `PROPTEST_CASES=2000` + `45s` Bombadil deep fuzz runs.
+- **Verification Run**:
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates` including cross-platform `scripts/run_bombadil_smoke.sh`)
+- **What Verification Caught & How We Improved**:
+  - **CI parity gap fixed**: Previously `.github/workflows/factory.yml` ran `factory_check.py` without `--run-gates` and skipped Bombadil completely, while `scripts/run_bombadil_smoke.sh` hardcoded the macOS Chrome path. *Improvement*: unified both macOS and Linux CI under `BOMBADIL_TIME_LIMIT`-configurable `run_bombadil_smoke.sh` with `--no-sandbox` on Linux and artifact uploads on all CI runs.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

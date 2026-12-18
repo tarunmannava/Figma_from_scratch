@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * *"
 
 jobs:
   factory-verify:
@@ -21,33 +24,92 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
 
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
       - name: Rust format & clippy gate
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Rust unit, property & DST verification gates
-        run: cargo test --workspace
-
-      - name: Install wasm-pack and build WASM bridge
+      - name: Install wasm-pack
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
-
-      - name: Build canvas-wasm into web/pkg
-        run: wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg
-
-      - name: Run WASM <-> TS protocol contract test
-        run: node web/tests/contract/wasm_contract.mjs
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
 
-      - name: Install web dependencies & lint/typecheck/build
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build canvas-wasm into web/pkg
+        run: wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg
+
+      - name: Run all active factory gates (Rust, WASM contract, Web, Bombadil)
+        env:
+          BOMBADIL_TIME_LIMIT: "10s"
+        run: python3 scripts/factory_check.py --run-gates
+
+      - name: Upload verification reports & Bombadil artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: factory-reports
+          path: factory/reports/
+          if-no-files-found: warn
+
+  extended-fuzz:
+    needs: factory-verify
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build canvas-wasm & web bundle
         run: |
-          npm ci
-          npm --prefix web run lint
-          npm --prefix web run typecheck
+          wasm-pack build crates/canvas-wasm --target web --out-dir ../../web/pkg
           npm --prefix web run build
+
+      - name: Deep property-based & DST fuzzing
+        env:
+          PROPTEST_CASES: "2000"
+        run: cargo test -p verify-harness
+
+      - name: Extended Bombadil UI property fuzzing (45s)
+        env:
+          BOMBADIL_TIME_LIMIT: "45s"
+        run: bash scripts/run_bombadil_smoke.sh
+
+      - name: Upload extended fuzzing artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extended-fuzz-reports
+          path: factory/reports/
+          if-no-files-found: warn
