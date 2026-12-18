@@ -745,6 +745,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 052 — Stale composeScreenGesture (T032, escaped from T025)
+- **Status**: Critic PASS (Executor: Gemini; Critic: Claude). Bombadil smoke still red on T034 and new T037.
+- **Goal**: Triage `Padding control must be visible` after `row.click()`.
+- **Verification Run**:
+  - `make prove TASK=T032`: red=skipped (test-only), green=pass.
+  - Critic mutants in `app.ts`: hiding Padding in Row layout fails with `Padding control must be visible`; a no-op Row button fails with `Row layout must activate, got 'Row'`; unmutated passes.
+- **What Verification Caught / Observed**:
+  - Stale test: `row.click()` rebuilds the inspector (`replaceChildren`), so the Padding element captured before it was detached (`offsetWidth` 0) while the live control was visible. Several `if (el) el.click()` guards also skipped silently.
+  - `fillStrokeGesture` passes focused but fails in full runs (`Fill inspector control must be visible`): same silent-skip family, state-dependent. Queued as T037.
+- **How We Improved**:
+  - Gesture re-queries live elements after every DOM-rebuilding action, turns silent skips into assertions, and asserts Row and Stack actually activate.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

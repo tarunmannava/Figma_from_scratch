@@ -1,0 +1,19 @@
+{
+  "task": "T032",
+  "base": "de28d0c1abb8db10bbffe315d05398d3db59b0ec",
+  "impl_files": [],
+  "proof_files": [
+    "web/tests/bombadil/canvas.spec.ts"
+  ],
+  "scope_non_proof_changed": [],
+  "file_hashes": {
+    "web/tests/bombadil/canvas.spec.ts": "7c6045b4566546069faa71df186364580d308d3ffe493dcf2f1e3ef60197703c"
+  },
+  "proofs": [
+    {
+      "proof": "web/tests/bombadil/canvas.spec.ts::composeScreenGesture",
+      "red": "skipped",
+      "green": "pass"
+    }
+  ]
+}

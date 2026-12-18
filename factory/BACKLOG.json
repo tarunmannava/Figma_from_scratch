@@ -2,22 +2,23 @@
   "version": 1,
   "active_sprint": "Sprint 9 — Verification Debt: make every live check pass for the right reason",
   "max_critic_retries": 3,
-  "tasks_since_retro": 0,
+  "tasks_since_retro": 1,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
       "id": "T032",
       "feature_id": "F3.1",
-      "title": "Fix composeScreenGesture failure: Padding control must be visible",
-      "status": "todo",
+      "title": "Fix stale composeScreenGesture: re-query inspector and layer controls after DOM rebuilds",
+      "status": "done",
       "retry_count": 0,
+      "escaped_from": "T025",
       "files_scope": [
         "web/src/ui/app.ts",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
         {
-          "criterion": "Bombadil composeScreenGesture sees a visible Padding control (offsetWidth > 0) after selecting the Screen frame and clicking Row layout",
+          "criterion": "Bombadil composeScreenGesture re-queries live layer and inspector controls after DOM-rebuilding clicks, sees visible Padding, Gap, and Width controls (offsetWidth > 0) after activating Row layout, and verifies Stack layout activation and indented children",
           "proof": "web/tests/bombadil/canvas.spec.ts::composeScreenGesture"
         }
       ]
@@ -36,6 +37,27 @@
         {
           "criterion": "Bombadil createTextGesture clicking the visible + Text toolbar button always shows the new Text node in Layers",
           "proof": "web/tests/bombadil/canvas.spec.ts::createTextGesture"
+        }
+      ]
+    },
+    {
+      "id": "T037",
+      "feature_id": "F3.1",
+      "title": "State-dependent fillStrokeGesture: assert its own preconditions instead of skipping",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        {
+          "criterion": "fillStrokeGesture reaches the editor, asserts the visible + Rectangle button exists and the new rectangle is selected before checking the visible Fill and Stroke controls, and passes in 3 consecutive full Bombadil smoke runs",
+          "proof": "web/tests/bombadil/canvas.spec.ts::fillStrokeGesture"
+        },
+        {
+          "criterion": "After the change events, the visible inspector Fill and Stroke inputs show #112233 and #abcdef on the same selected node",
+          "proof": "web/tests/bombadil/canvas.spec.ts::fillStrokeGesture"
         }
       ]
     },

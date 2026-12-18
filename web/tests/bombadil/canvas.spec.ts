@@ -505,18 +505,20 @@ const composeScreenGesture = checkedAction("composeScreenGesture", async (docume
   }
   openInsertMenu(document);
   frameBtn.click();
-  const layers = document.getElementById("layers-list");
-  const screenRow = [...(layers?.querySelectorAll(".layer-item") ?? [])].find((row) =>
-    (row.textContent ?? "").includes("Screen"),
-  );
-  if (screenRow instanceof HTMLElement) {
+  const selectScreen = (): void => {
+    const layersList = document.getElementById("layers-list");
+    const screenRow = [...(layersList?.querySelectorAll(".layer-item") ?? [])].find((row) =>
+      (row.textContent ?? "").includes("Screen"),
+    );
+    if (!(screenRow instanceof HTMLElement) || screenRow.offsetWidth <= 0) {
+      throw new Error("Screen layer row must be visible");
+    }
     screenRow.click();
-  }
+  };
+  selectScreen();
   openInsertMenu(document);
   rectBtn.click();
-  if (screenRow instanceof HTMLElement) {
-    screenRow.click();
-  }
+  selectScreen();
   openInsertMenu(document);
   textBtn.click();
   const font = document.getElementById("inspector-font");
@@ -525,28 +527,22 @@ const composeScreenGesture = checkedAction("composeScreenGesture", async (docume
   }
   font.value = "28";
   font.dispatchEvent(new Event("change", { bubbles: true }));
-  if (screenRow instanceof HTMLElement) {
-    screenRow.click();
-  }
+  selectScreen();
   openInsertMenu(document);
   textBtn.click();
   const fontAgain = document.getElementById("inspector-font");
-  if (fontAgain instanceof HTMLInputElement) {
-    fontAgain.value = "14";
-    fontAgain.dispatchEvent(new Event("change", { bubbles: true }));
+  if (!(fontAgain instanceof HTMLInputElement) || fontAgain.offsetWidth <= 0) {
+    throw new Error("Font size control must be visible");
   }
-  if (screenRow instanceof HTMLElement) {
-    screenRow.click();
-  }
-  const stack = document.getElementById("inspector-stack");
-  const padding = document.getElementById("inspector-padding");
-  const gap = document.getElementById("inspector-gap");
-  const width = document.getElementById("inspector-w");
+  fontAgain.value = "14";
+  fontAgain.dispatchEvent(new Event("change", { bubbles: true }));
+  selectScreen();
+  const stackBeforeRow = document.getElementById("inspector-stack");
   const posX = document.getElementById("inspector-x");
   if (!(posX instanceof HTMLElement) || posX.offsetWidth <= 0) {
     throw new Error("X control must be visible");
   }
-  if (!(stack instanceof HTMLElement) || stack.offsetWidth <= 0) {
+  if (!(stackBeforeRow instanceof HTMLElement) || stackBeforeRow.offsetWidth <= 0) {
     throw new Error("Stack control must be visible");
   }
   const row = document.getElementById("inspector-row");
@@ -566,6 +562,13 @@ const composeScreenGesture = checkedAction("composeScreenGesture", async (docume
     throw new Error("Weight control must be visible");
   }
   row.click();
+  const rowAfter = document.getElementById("inspector-row");
+  if (!(rowAfter instanceof HTMLElement) || rowAfter.textContent !== "Row on") {
+    throw new Error(`Row layout must activate, got '${rowAfter?.textContent ?? ""}'`);
+  }
+  const padding = document.getElementById("inspector-padding");
+  const gap = document.getElementById("inspector-gap");
+  const width = document.getElementById("inspector-w");
   if (!(padding instanceof HTMLElement) || padding.offsetWidth <= 0) {
     throw new Error("Padding control must be visible");
   }
@@ -577,11 +580,20 @@ const composeScreenGesture = checkedAction("composeScreenGesture", async (docume
   }
   width.value = "1440";
   width.dispatchEvent(new Event("change", { bubbles: true }));
+  const stack = document.getElementById("inspector-stack");
+  if (!(stack instanceof HTMLElement) || stack.offsetWidth <= 0) {
+    throw new Error("Stack control must be visible");
+  }
   stack.click();
+  const stackAfter = document.getElementById("inspector-stack");
+  if (!(stackAfter instanceof HTMLElement) || stackAfter.textContent !== "Stack on") {
+    throw new Error(`Stack layout must activate, got '${stackAfter?.textContent ?? ""}'`);
+  }
+  const layers = document.getElementById("layers-list");
   const rows = [...(layers?.querySelectorAll(".layer-item") ?? [])];
-  const indented = rows.some((row) => {
-    if (!(row instanceof HTMLElement)) return false;
-    return Number.parseInt(row.dataset.depth ?? "0", 10) > 0 && row.offsetWidth > 0;
+  const indented = rows.some((layerRow) => {
+    if (!(layerRow instanceof HTMLElement)) return false;
+    return Number.parseInt(layerRow.dataset.depth ?? "0", 10) > 0 && layerRow.offsetWidth > 0;
   });
   if (!indented) {
     throw new Error("Composed screen must list children indented under the frame");
