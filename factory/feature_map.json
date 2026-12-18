@@ -128,8 +128,9 @@
       ],
       "ui_selectors": [
         "#topbar",
-        "#project-select",
+        "#project-tabs",
         "#btn-new-project",
+        "#btn-insert",
         "#btn-save",
         "#save-status",
         "#layers-panel",
@@ -172,16 +173,29 @@
         "crates/canvas-core/src/scene.rs",
         "crates/canvas-core/src/ops.rs",
         "crates/verify-harness/src/lib.rs",
-        "spec/formal/crdt_sync.tla"
+        "spec/formal/crdt_sync.tla",
+        "web/index.html",
+        "web/src/ui/app.ts",
+        "web/src/bridge/protocol.ts",
+        "web/src/renderer/canvas2d.ts"
       ],
       "test_paths": [
         "crates/canvas-core/src/scene.rs",
         "crates/canvas-core/src/ops.rs",
-        "crates/verify-harness/src/lib.rs"
+        "crates/verify-harness/src/lib.rs",
+        "web/tests/bombadil/canvas.spec.ts"
       ],
       "test_commands": [
         "cargo test -p canvas-core",
-        "cargo test -p verify-harness"
+        "cargo test -p verify-harness",
+        "npm --prefix web run lint",
+        "npm --prefix web run typecheck",
+        "bash scripts/run_bombadil_smoke.sh"
+      ],
+      "ui_selectors": [
+        "#btn-frame",
+        "#layers-panel",
+        "#layers-list"
       ],
       "required_symbols": [
         "pub struct FractionalOrder",
@@ -189,9 +203,11 @@
         "pub fn is_acyclic",
         "ReparentNode",
         "pub fn run_dst_reparent_cycle_freedom_simulation",
-        "prop_concurrent_reparent_never_cycles_and_converges"
+        "prop_concurrent_reparent_never_cycles_and_converges",
+        "btn-frame",
+        "createFrameGesture"
       ],
-      "verification_gates": ["proptest", "dst_simulation", "formal_spec"]
+      "verification_gates": ["proptest", "dst_simulation", "formal_spec", "bombadil_ui"]
     },
     {
       "id": "F1.2",
@@ -218,6 +234,12 @@
         "npm --prefix web run typecheck",
         "bash scripts/run_bombadil_smoke.sh"
       ],
+      "ui_selectors": [
+        "#viewport",
+        "#btn-rect",
+        "#btn-ellipse",
+        "#inspector-content"
+      ],
       "required_symbols": [
         "pub fn hit_test",
         "pub fn screen_to_world",
@@ -237,7 +259,10 @@
         "crates/collab-server/src/lib.rs",
         "crates/collab-server/src/auth.rs",
         "crates/collab-server/src/store.rs",
-        "crates/collab-server/migrations/0001_init.sql"
+        "crates/collab-server/migrations/0001_init.sql",
+        "web/src/bridge/persist.ts",
+        "web/src/bridge/engine.ts",
+        "web/src/ui/app.ts"
       ],
       "test_paths": [
         "crates/canvas-core/src/lib.rs",
@@ -253,6 +278,17 @@
         "cargo test -p collab-server",
         "bash scripts/run_bombadil_smoke.sh"
       ],
+      "ui_selectors": [
+        "#project-tabs",
+        "#btn-new-project",
+        "#btn-save",
+        "#save-status",
+        "#projects-hub",
+        "#projects-list",
+        "#btn-hub-create",
+        "#btn-open-project",
+        "#btn-back-hub"
+      ],
       "required_symbols": [
         "pub struct WorkspaceStore",
         "pub enum SaveStatus",
@@ -263,7 +299,11 @@
         "close_and_reopen_replay_matches_live_state_hash",
         "viewer_write_and_client_id_spoofing_rejected_without_mutating_hash",
         "prop_project_isolation_never_leaks",
-        "emptyProjectIsAlwaysSaved"
+        "emptyProjectIsAlwaysSaved",
+        "delete_project",
+        "export_workspace_json",
+        "restore_workspace_json",
+        "navigateHubEditor"
       ],
       "verification_gates": ["unit_tests", "proptest", "dst_simulation", "integration_smoke"]
     },
@@ -280,7 +320,8 @@
         "web/src/bridge/engine.ts",
         "web/src/bridge/sync.ts",
         "web/src/renderer/canvas2d.ts",
-        "web/src/ui/app.ts"
+        "web/src/ui/app.ts",
+        "web/index.html"
       ],
       "test_paths": [
         "crates/collab-server/src/main.rs",
@@ -298,6 +339,17 @@
         "node web/tests/contract/presence_contract.mjs",
         "bash scripts/run_bombadil_smoke.sh"
       ],
+      "ui_selectors": [
+        "#status",
+        "#viewport",
+        "#save-status",
+        "#collab-server-url",
+        "#collab-token",
+        "#btn-collab",
+        "#btn-collab-connect",
+        "#collab-status",
+        "#remote-cursors"
+      ],
       "required_symbols": [
         "class CollabSyncClient",
         "interface WsAckResponse",
@@ -309,7 +361,14 @@
         "getRemotePresence",
         "interface CollaboratorCursor",
         "cursor_presence_is_ephemeral_viewer_aware_and_isolated",
-        "hoverOnCanvas"
+        "hoverOnCanvas",
+        "reloadPersistence",
+        "showRemoteCursor",
+        "nodesSurviveReload",
+        "remoteCursorOverlayVisible",
+        "btn-collab-connect",
+        "collabConnectProbe",
+        "browser_ws_query_token_and_allowlisted_cors"
       ],
       "verification_gates": ["dst_simulation", "integration_smoke", "typecheck", "boundary_lint", "bombadil_ui"]
     },
@@ -348,6 +407,13 @@
         "npm --prefix web run build",
         "bash scripts/run_bombadil_smoke.sh"
       ],
+      "ui_selectors": [
+        "#viewport",
+        "#inspector-content",
+        "#btn-rect",
+        "#btn-undo",
+        "#btn-redo"
+      ],
       "required_symbols": [
         "pub fn begin_transaction",
         "pub fn commit_transaction",
@@ -359,7 +425,9 @@
         "prop_transaction_drag_undoes_in_one_step",
         "beginTransaction",
         "commitTransaction",
-        "undoRedoGesture"
+        "undoRedoGesture",
+        "btn-undo",
+        "btn-redo"
       ],
       "verification_gates": ["proptest", "dst_simulation", "wasm_build", "typecheck", "boundary_lint", "bombadil_ui"]
     },

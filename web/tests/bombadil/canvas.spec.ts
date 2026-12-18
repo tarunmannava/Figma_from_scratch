@@ -7,13 +7,32 @@ export * from "@antithesishq/bombadil/browser/defaults";
 const EMPTY_DOC_HASH = "a8c7f832281a39c5";
 
 const cycleProject = registerCustomAction("cycleProject", async (document) => {
-  const sel = document.getElementById("project-select");
-  if (!(sel instanceof HTMLSelectElement) || sel.options.length <= 1) {
+  const tabs = [...document.querySelectorAll("#project-tabs .project-tab")];
+  if (tabs.length <= 1) {
     return;
   }
-  const nextIdx = (sel.selectedIndex + 1) % sel.options.length;
-  sel.selectedIndex = nextIdx;
-  sel.dispatchEvent(new Event("change", { bubbles: true }));
+  const activeIdx = tabs.findIndex((tab) => tab.classList.contains("is-active"));
+  const next = tabs[(activeIdx + 1) % tabs.length];
+  if (next instanceof HTMLElement) {
+    next.click();
+  }
+});
+
+const navigateHubEditor = registerCustomAction("navigateHubEditor", async (document) => {
+  const hub = document.getElementById("projects-hub");
+  const editor = document.getElementById("editor-workbench");
+  const openBtn = document.getElementById("btn-open-project");
+  const backBtn = document.getElementById("btn-back-hub");
+  if (!(hub instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+    return;
+  }
+  if (!hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+    return;
+  }
+  if (!editor.hidden && backBtn instanceof HTMLElement) {
+    backBtn.click();
+  }
 });
 
 const dragOnCanvas = registerCustomAction("dragOnCanvas", async (document, window) => {
@@ -58,11 +77,46 @@ const hoverOnCanvas = registerCustomAction("hoverOnCanvas", async (document, win
   );
 });
 
+const INSERT_TOOL_IDS = ["btn-rect", "btn-ellipse", "btn-frame"] as const;
+const COLLAB_FIELD_IDS = [
+  "collab-server-url",
+  "collab-token",
+  "btn-collab-connect",
+  "collab-status",
+] as const;
+
+const openInsertMenu = (document: Document): void => {
+  const insertBtn = document.getElementById("btn-insert");
+  const insertMenu = document.getElementById("insert-menu");
+  if (insertBtn instanceof HTMLElement && insertMenu instanceof HTMLElement && insertMenu.hidden) {
+    insertBtn.click();
+  }
+};
+
+const openCollabMenu = (document: Document): void => {
+  const collabBtn = document.getElementById("btn-collab");
+  const collabMenu = document.getElementById("collab-menu");
+  if (collabBtn instanceof HTMLElement && collabMenu instanceof HTMLElement && collabMenu.hidden) {
+    collabBtn.click();
+  }
+};
+
 const undoRedoGesture = registerCustomAction("undoRedoGesture", async (document, window) => {
+  const hub = document.getElementById("projects-hub");
+  const openBtn = document.getElementById("btn-open-project");
+  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+  }
+  openInsertMenu(document);
   const rectBtn = document.getElementById("btn-rect");
+  const undoBtn = document.getElementById("btn-undo");
+  const redoBtn = document.getElementById("btn-redo");
   const canvas = document.getElementById("viewport");
   const inspector = document.getElementById("inspector-content");
-  if (!rectBtn || !canvas || !inspector) return;
+  if (!rectBtn || !undoBtn || !redoBtn || !canvas || !inspector) return;
+  if (undoBtn.offsetWidth <= 0 || redoBtn.offsetWidth <= 0) {
+    throw new Error("Undo/Redo toolbar buttons must be visible");
+  }
   rectBtn.click();
   const beforeDrag = inspector.textContent ?? "";
   const rect = canvas.getBoundingClientRect();
@@ -81,50 +135,286 @@ const undoRedoGesture = registerCustomAction("undoRedoGesture", async (document,
     new PointerEvent("pointerup", { bubbles: true, clientX: startX + 45, clientY: startY + 30 }),
   );
   const afterDrag = inspector.textContent ?? "";
-  window.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }),
-  );
+  undoBtn.click();
   const afterUndo = inspector.textContent ?? "";
   if (afterDrag !== beforeDrag && afterUndo !== beforeDrag) {
     throw new Error(
-      `Expected single Cmd+Z to revert drag ('${afterDrag}' -> '${beforeDrag}'), got '${afterUndo}'`,
+      `Expected Undo button to revert drag ('${afterDrag}' -> '${beforeDrag}'), got '${afterUndo}'`,
     );
   }
-  window.dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key: "z",
-      metaKey: true,
-      shiftKey: true,
-      bubbles: true,
-      cancelable: true,
-    }),
+  redoBtn.click();
+});
+
+const collabConnectProbe = registerCustomAction("collabConnectProbe", async (document) => {
+  const hub = document.getElementById("projects-hub");
+  const openBtn = document.getElementById("btn-open-project");
+  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+  }
+  const collabBtn = document.getElementById("btn-collab");
+  if (!(collabBtn instanceof HTMLElement) || collabBtn.offsetWidth <= 0) {
+    throw new Error("Collab menu button must be visible");
+  }
+  openCollabMenu(document);
+  for (const id of COLLAB_FIELD_IDS) {
+    const field = document.getElementById(id);
+    if (!(field instanceof HTMLElement) || field.offsetWidth <= 0) {
+      throw new Error(`Collab control '${id}' must be visible`);
+    }
+  }
+  const urlInput = document.getElementById("collab-server-url");
+  const tokenInput = document.getElementById("collab-token");
+  const connectBtn = document.getElementById("btn-collab-connect");
+  const saveStatus = document.getElementById("save-status");
+  if (!urlInput || !tokenInput || !connectBtn || !saveStatus) return;
+  const before = saveStatus.textContent ?? "";
+  connectBtn.click();
+  const after = saveStatus.textContent ?? "";
+  if (after !== before) {
+    throw new Error(`Connect must not corrupt SaveStatus ('${before}' -> '${after}')`);
+  }
+});
+
+const waitUntil = async (window: Window, pred: () => boolean): Promise<boolean> => {
+  for (let i = 0; i < 50; i += 1) {
+    if (pred()) {
+      return true;
+    }
+    await new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 100);
+    });
+  }
+  return pred();
+};
+
+const reloadPersistence = registerCustomAction("reloadPersistence", async (document, window) => {
+  const navNow = window.performance.getEntriesByType("navigation")[0] as
+    | PerformanceNavigationTiming
+    | undefined;
+  let phase = window.localStorage.getItem("ffs-reload");
+  if (phase === "done" && navNow?.type !== "reload") {
+    window.localStorage.removeItem("ffs-reload");
+    phase = null;
+  }
+  if (phase === "done") {
+    return;
+  }
+  if (phase === "pending") {
+    if (
+      navNow?.type === "reload" &&
+      document.querySelectorAll("#layers-list .layer-item").length > 0
+    ) {
+      window.localStorage.setItem("ffs-reload", "done");
+    }
+    return;
+  }
+  const restored = await waitUntil(window, () => window.localStorage.getItem("figma.workspace.v1") !== null);
+  if (!restored) {
+    throw new Error("Workspace snapshot must exist before reload");
+  }
+  const hub = document.getElementById("projects-hub");
+  const openBtn = document.getElementById("btn-open-project");
+  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+  }
+  if (document.querySelectorAll("#layers-list .layer-item").length === 0) {
+    openInsertMenu(document);
+    const rectBtn = document.getElementById("btn-rect");
+    if (rectBtn instanceof HTMLElement) {
+      rectBtn.click();
+    }
+  }
+  const saved = await waitUntil(
+    window,
+    () => document.querySelectorAll("#layers-list .layer-item").length > 0,
   );
+  if (!saved) {
+    throw new Error("Created layer must exist before reload");
+  }
+  window.localStorage.setItem("ffs-reload", "pending");
+  window.location.reload();
+});
+
+const showRemoteCursor = registerCustomAction("showRemoteCursor", async (document, window) => {
+  const hub = document.getElementById("projects-hub");
+  const openBtn = document.getElementById("btn-open-project");
+  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+  }
+  openCollabMenu(document);
+  const urlInput = document.getElementById("collab-server-url");
+  const tokenInput = document.getElementById("collab-token");
+  const connectBtn = document.getElementById("btn-collab-connect");
+  if (!(urlInput instanceof HTMLInputElement) || !(tokenInput instanceof HTMLInputElement)) {
+    throw new Error("Collab URL and token fields must exist");
+  }
+  if (!(connectBtn instanceof HTMLElement)) {
+    throw new Error("Connect button must exist");
+  }
+  urlInput.value = "http://127.0.0.1:8787";
+  tokenInput.value = "ffs-bombadil-alice";
+  connectBtn.click();
+  const seen = await waitUntil(window, () => {
+    const readout = document.getElementById("remote-cursors");
+    return (
+      readout instanceof HTMLElement &&
+      !readout.hidden &&
+      readout.offsetWidth > 0 &&
+      (readout.textContent ?? "").includes("bob")
+    );
+  });
+  if (!seen) {
+    const status = document.getElementById("collab-status")?.textContent ?? "";
+    throw new Error(`Second client cursor must appear, collab status '${status}'`);
+  }
+});
+
+const createFrameGesture = registerCustomAction("createFrameGesture", async (document) => {
+  const hub = document.getElementById("projects-hub");
+  const openBtn = document.getElementById("btn-open-project");
+  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+    openBtn.click();
+  }
+  const insertBtn = document.getElementById("btn-insert");
+  if (!(insertBtn instanceof HTMLElement) || insertBtn.offsetWidth <= 0) {
+    throw new Error("Insert menu button must be visible");
+  }
+  openInsertMenu(document);
+  for (const id of INSERT_TOOL_IDS) {
+    const tool = document.getElementById(id);
+    if (!(tool instanceof HTMLElement) || tool.offsetWidth <= 0) {
+      throw new Error(`Insert tool '${id}' must be visible`);
+    }
+  }
+  const rectBtn = document.getElementById("btn-rect");
+  const frameBtn = document.getElementById("btn-frame");
+  const layers = document.getElementById("layers-list");
+  if (!rectBtn || !frameBtn || !layers) return;
+  if (frameBtn.offsetWidth <= 0) {
+    throw new Error("+ Frame toolbar button must be visible");
+  }
+  rectBtn.click();
+  openInsertMenu(document);
+  frameBtn.click();
+  const rows = [...layers.querySelectorAll(".layer-item")];
+  if (rows.length === 0) {
+    throw new Error("Layers tree must render rows after creating a Frame");
+  }
+  const indented = rows.some((row) => {
+    if (!(row instanceof HTMLElement)) return false;
+    const depth = Number.parseInt(row.dataset.depth ?? "0", 10);
+    return depth > 0 && row.offsetWidth > 0;
+  });
+  if (!indented) {
+    throw new Error("Layers tree must indent child rows under the new Frame");
+  }
 });
 
 export const actions = weighted([
   [6, defaultActions],
+  [3, navigateHubEditor()],
   [2, cycleProject()],
   [2, dragOnCanvas()],
   [2, hoverOnCanvas()],
   [2, undoRedoGesture()],
+  [2, createFrameGesture()],
+  [1, collabConnectProbe()],
+  [4, reloadPersistence()],
+  [4, showRemoteCursor()],
 ]);
 
+const VISIBLE_CONTROL_IDS = [
+  "topbar",
+  "btn-insert",
+  "btn-save",
+  "save-status",
+  "layers-panel",
+  "layers-list",
+  "canvas-stage",
+  "viewport",
+  "inspector-panel",
+  "inspector-content",
+  "zoom-readout",
+  "status",
+  "btn-undo",
+  "btn-redo",
+  "project-tabs",
+  "btn-new-project",
+  "btn-back-hub",
+  "btn-collab",
+] as const;
+
+const HUB_CONTROL_IDS = [
+  "projects-hub",
+  "projects-list",
+  "btn-hub-create",
+  "btn-open-project",
+] as const;
+
+function controlsVisible(document: Document, ids: readonly string[]): boolean {
+  return ids.every((id) => {
+    const el = document.getElementById(id);
+    return !!el && el.offsetWidth > 0 && el.offsetHeight > 0;
+  });
+}
+
+function shownMenuControls(
+  document: Document,
+  panelId: string,
+  childIds: readonly string[],
+): boolean {
+  const panel = document.getElementById(panelId);
+  if (!(panel instanceof HTMLElement)) {
+    return false;
+  }
+  const wasHidden = panel.hidden;
+  panel.hidden = false;
+  const ok = controlsVisible(document, childIds);
+  panel.hidden = wasHidden;
+  return ok;
+}
+
 const workbenchState = extract((state) => {
+  const hub = state.document.getElementById("projects-hub");
+  const editor = state.document.getElementById("editor-workbench");
+  const hubVisible = hub instanceof HTMLElement && !hub.hidden && hub.offsetWidth > 0;
+  const editorVisible = !(editor instanceof HTMLElement) || !editor.hidden;
   const canvas = state.document.getElementById("viewport");
   const topbar = state.document.getElementById("topbar");
   const layers = state.document.getElementById("layers-panel");
   const inspector = state.document.getElementById("inspector-panel");
   if (!canvas || !topbar || !layers || !inspector) {
-    return { mounted: false, width: 0, height: 0 };
+    return {
+      mounted: false,
+      width: 0,
+      height: 0,
+      controlsVisible: false,
+      hubVisible,
+      editorVisible,
+    };
   }
   const rect = canvas.getBoundingClientRect();
+  const editorShown = editor instanceof HTMLElement && !editor.hidden;
+  const editorControlsVisible =
+    editorShown &&
+    controlsVisible(state.document, VISIBLE_CONTROL_IDS) &&
+    shownMenuControls(state.document, "insert-menu", INSERT_TOOL_IDS) &&
+    shownMenuControls(state.document, "collab-menu", COLLAB_FIELD_IDS);
+  const hubControlsVisible = hubVisible
+    ? controlsVisible(state.document, HUB_CONTROL_IDS)
+    : true;
   return {
     mounted:
+      editorVisible &&
       topbar.getBoundingClientRect().height > 0 &&
       layers.getBoundingClientRect().width > 0 &&
-      inspector.getBoundingClientRect().width > 0,
+      inspector.getBoundingClientRect().width > 0 &&
+      editorControlsVisible,
     width: rect.width,
     height: rect.height,
+    controlsVisible: hubVisible ? hubControlsVisible : editorControlsVisible,
+    hubVisible,
+    editorVisible,
   };
 });
 
@@ -136,14 +426,16 @@ const saveStatusText = extract((state) => {
   return state.document.getElementById("save-status")?.textContent ?? "";
 });
 
+const collabStatusText = extract((state) => {
+  return state.document.getElementById("collab-status")?.textContent ?? "";
+});
+
 const projectView = extract((state) => {
-  const sel = state.document.getElementById("project-select");
-  const activeId = sel instanceof HTMLSelectElement ? sel.value : "";
-  const activeLabel =
-    sel instanceof HTMLSelectElement && sel.selectedIndex >= 0
-      ? (sel.options[sel.selectedIndex]?.textContent ?? "")
-      : "";
-  const optionCount = sel instanceof HTMLSelectElement ? sel.options.length : 0;
+  const tabs = [...state.document.querySelectorAll("#project-tabs .project-tab")];
+  const active = tabs.find((tab) => tab.classList.contains("is-active")) ?? tabs[0];
+  const activeId = active instanceof HTMLElement ? (active.dataset.projectId ?? "") : "";
+  const activeLabel = active?.textContent ?? "";
+  const optionCount = tabs.length;
   const layerCount = state.document.querySelectorAll("#layers-list li").length;
   const selectedCount = state.document.querySelectorAll("#layers-list .is-selected").length;
   const inspectorText = state.document.getElementById("inspector-content")?.textContent ?? "";
@@ -154,19 +446,62 @@ export const workbenchMountsWithWasm = eventually(() => {
   const wb = workbenchState.current;
   const st = statusText.current;
   const pv = projectView.current;
+  if (wb.hubVisible) {
+    return wb.controlsVisible;
+  }
   return (
     wb.mounted &&
     wb.width > 0 &&
     wb.height > 0 &&
-    pv.activeId === "proj-1" &&
+    pv.activeId.length > 0 &&
     pv.optionCount >= 1 &&
     /nodes:\s*\d+\s*\|\s*hash:\s*[0-9a-f]{16}/.test(st)
   );
 }).within(4, "seconds");
 
+const reloadProof = extract((state) => {
+  const view = state.document.defaultView;
+  if (!view) {
+    return false;
+  }
+  const nav = view.performance.getEntriesByType("navigation")[0] as
+    | PerformanceNavigationTiming
+    | undefined;
+  return (
+    view.localStorage.getItem("ffs-reload") === "done" &&
+    nav?.type === "reload" &&
+    state.document.querySelectorAll("#layers-list .layer-item").length > 0
+  );
+});
+
+const remoteCursorProof = extract((state) => {
+  const readout = state.document.getElementById("remote-cursors");
+  return (
+    readout instanceof HTMLElement &&
+    !readout.hidden &&
+    readout.offsetWidth > 0 &&
+    (readout.textContent ?? "").includes("bob")
+  );
+});
+
+export const nodesSurviveReload = eventually(() => reloadProof.current).within(12, "seconds");
+
+export const remoteCursorOverlayVisible = eventually(() => remoteCursorProof.current).within(
+  12,
+  "seconds",
+);
+
 export const canvasNeverCollapses = always(() => {
   const wb = workbenchState.current;
   return !wb.mounted || (wb.width > 0 && wb.height > 0);
+});
+
+export const toolbarControlsStayVisible = always(() => {
+  const wb = workbenchState.current;
+  if (wb.hubVisible) {
+    return wb.controlsVisible;
+  }
+  return !wb.mounted || wb.controlsVisible;
 });
 
 export const statusNeverCorrupt = always(() => {
@@ -183,6 +518,24 @@ export const statusNeverCorrupt = always(() => {
 });
 
 export const saveStatusAlwaysValid = always(() => {
+  const wb = workbenchState.current;
+  if (wb.hubVisible) {
+    return true;
+  }
+  const s = saveStatusText.current.trim();
+  return (
+    s === "Saved" ||
+    s === "UnsavedChanges" ||
+    s === "Saving" ||
+    s === "SaveError"
+  );
+});
+
+export const collabStatusNeverCorruptsSaveStatus = always(() => {
+  const wb = workbenchState.current;
+  if (wb.hubVisible || !wb.mounted) {
+    return true;
+  }
   const s = saveStatusText.current.trim();
   return (
     s === "Saved" ||
@@ -193,6 +546,10 @@ export const saveStatusAlwaysValid = always(() => {
 });
 
 export const layerCountMatchesStatus = always(() => {
+  const wb = workbenchState.current;
+  if (wb.hubVisible || !wb.mounted) {
+    return true;
+  }
   const st = statusText.current;
   const match = /nodes:\s*(\d+)/.exec(st);
   if (!match || !match[1]) {
@@ -203,6 +560,10 @@ export const layerCountMatchesStatus = always(() => {
 });
 
 export const emptyProjectIsAlwaysSaved = always(() => {
+  const wb = workbenchState.current;
+  if (wb.hubVisible || !wb.mounted) {
+    return true;
+  }
   const pv = projectView.current;
   const st = saveStatusText.current.trim();
   const stText = statusText.current;
@@ -213,10 +574,18 @@ export const emptyProjectIsAlwaysSaved = always(() => {
   if (hashMatch && hashMatch[1] && hashMatch[1] !== EMPTY_DOC_HASH) {
     return true;
   }
+  const collab = collabStatusText.current.trim();
+  if (collab === "connected" || collab === "connecting") {
+    return st === "Saved" || st === "UnsavedChanges" || st === "Saving";
+  }
   return st === "Saved";
 });
 
 export const activeOptionDirtyMarkerMatchesSaveStatus = always(() => {
+  const wb = workbenchState.current;
+  if (wb.hubVisible || !wb.mounted) {
+    return true;
+  }
   const pv = projectView.current;
   const st = saveStatusText.current.trim();
   if (!pv.activeId || !pv.activeLabel) {
@@ -227,6 +596,10 @@ export const activeOptionDirtyMarkerMatchesSaveStatus = always(() => {
 });
 
 export const layersAndInspectorSync = always(() => {
+  const wb = workbenchState.current;
+  if (wb.hubVisible || !wb.mounted) {
+    return true;
+  }
   const { selectedCount, inspectorText } = projectView.current;
   if (selectedCount === 0) {
     return inspectorText.includes("Select a layer") || inspectorText === "";

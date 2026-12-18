@@ -5,11 +5,12 @@
 
 #![forbid(unsafe_code)]
 
+use canvas_core::scene::FractionalOrder;
 use canvas_core::{
-    Camera, ClientId, Command, ProjectEnvelope, ProjectId, ProjectSummary, SaveStatus, Vec2,
-    WorkspaceStore,
+    Camera, ClientId, Command, LamportClock, Op, OpId, OpPayload, ProjectEnvelope, ProjectId,
+    ProjectSummary, SaveStatus, Vec2, VisibleNode, WorkspaceStore,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 /// JS-safe project summary DTO using 16-hex `state_hash` (avoids 53-bit JS number truncation).
@@ -39,11 +40,26 @@ impl From<ProjectSummary> for WasmProjectSummary {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProjectSnapshotDto {
+    id: String,
+    name: String,
+    save_status: SaveStatus,
+    nodes: Vec<VisibleNode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct WorkspaceSnapshotDto {
+    active_id: String,
+    projects: Vec<ProjectSnapshotDto>,
+}
+
 /// Browser-facing engine handle wrapping an isolated multi-project [`WorkspaceStore`].
 #[wasm_bindgen]
 pub struct CanvasEngine {
     workspace: WorkspaceStore,
     active_id: ProjectId,
+    client_id: u64,
 }
 
 impl CanvasEngine {
@@ -57,6 +73,14 @@ impl CanvasEngine {
         self.workspace
             .get_mut(&self.active_id)
             .ok_or_else(|| "active project missing".to_string())
+    }
+
+    fn sync_active_id(&mut self) {
+        self.active_id = self
+            .workspace
+            .active_project_id()
+            .cloned()
+            .unwrap_or_else(ProjectId::default_project);
     }
 
     /// Host-testable JSON command dispatcher against the active project.
@@ -240,6 +264,123 @@ impl CanvasEngine {
         let ops: Vec<canvas_core::Op> = envelopes.into_iter().map(|env| env.op).collect();
         serde_json::to_string(&ops).map_err(|e| format!("redo serialization failed: {e}"))
     }
+
+    /// Host-testable project deletion that keeps the workspace non-empty.
+    ///
+    /// # Errors
+    /// Returns an error if `raw_id` is invalid or missing.
+    pub fn delete_project_str(&mut self, raw_id: &str) -> Result<String, String> {
+        let id = ProjectId::parse(raw_id).ok_or_else(|| "invalid project id".to_string())?;
+        self.workspace
+            .delete_project(&id)
+            .map_err(|e| format!("delete_project rejected: {e}"))?;
+        self.sync_active_id();
+        self.list_projects_str()
+    }
+
+    /// Host-testable JSON snapshot of every project and its visible nodes.
+    ///
+    /// # Errors
+    /// Returns an error if serialization fails.
+    pub fn export_workspace_str(&self) -> Result<String, String> {
+        let mut projects = Vec::new();
+        for summary in self.workspace.summaries() {
+            let entry = self
+                .workspace
+                .get(&summary.id)
+                .ok_or_else(|| "project missing during export".to_string())?;
+            projects.push(ProjectSnapshotDto {
+                id: summary.id.as_str().to_string(),
+                name: summary.name,
+                save_status: summary.save_status,
+                nodes: entry.doc.scene.visible_nodes(),
+            });
+        }
+        let snapshot = WorkspaceSnapshotDto {
+            active_id: self.active_id.as_str().to_string(),
+            projects,
+        };
+        serde_json::to_string(&snapshot).map_err(|e| format!("workspace export failed: {e}"))
+    }
+
+    /// Host-testable restore of a previously exported workspace snapshot.
+    ///
+    /// # Errors
+    /// Returns an error if JSON is malformed or restore ops are rejected.
+    pub fn restore_workspace_str(&mut self, snapshot_json: &str) -> Result<String, String> {
+        let snapshot: WorkspaceSnapshotDto = serde_json::from_str(snapshot_json)
+            .map_err(|e| format!("invalid workspace snapshot: {e}"))?;
+        let mut workspace = WorkspaceStore::new(ClientId(self.client_id));
+        if snapshot.projects.is_empty() {
+            workspace
+                .create_project("proj-1", "Project 1")
+                .map_err(|e| format!("default project restore failed: {e}"))?;
+        }
+        for project in &snapshot.projects {
+            workspace
+                .create_project(&project.id, &project.name)
+                .map_err(|e| format!("restore create_project failed: {e}"))?;
+            let project_id = ProjectId::parse(&project.id)
+                .ok_or_else(|| "invalid restored project id".to_string())?;
+            let mut clock = 1u64;
+            for node in &project.nodes {
+                let op = Op {
+                    id: OpId {
+                        clock: LamportClock(clock),
+                        client: node.id.client,
+                    },
+                    payload: OpPayload::CreateNode {
+                        id: node.id,
+                        kind: node.kind,
+                        position: [node.bounds.x, node.bounds.y],
+                        size: [node.bounds.width, node.bounds.height],
+                        z_index: node.z_index,
+                    },
+                };
+                clock = clock.saturating_add(1);
+                workspace
+                    .apply_envelope(&ProjectEnvelope {
+                        project_id: project_id.clone(),
+                        op,
+                    })
+                    .map_err(|e| format!("restore create node failed: {e}"))?;
+            }
+            for node in &project.nodes {
+                let order = FractionalOrder::parse(node.order.as_str())
+                    .unwrap_or_else(FractionalOrder::default_root);
+                let op = Op {
+                    id: OpId {
+                        clock: LamportClock(clock),
+                        client: node.id.client,
+                    },
+                    payload: OpPayload::ReparentNode {
+                        id: node.id,
+                        parent: node.parent,
+                        order,
+                    },
+                };
+                clock = clock.saturating_add(1);
+                workspace
+                    .apply_envelope(&ProjectEnvelope {
+                        project_id: project_id.clone(),
+                        op,
+                    })
+                    .map_err(|e| format!("restore reparent failed: {e}"))?;
+            }
+            if let Some(entry) = workspace.get_mut(&project_id) {
+                if project.save_status == SaveStatus::Saved {
+                    let hash = entry.doc.state_hash();
+                    entry.ack_persisted(hash);
+                }
+            }
+        }
+        if let Some(active) = ProjectId::parse(&snapshot.active_id) {
+            let _ = workspace.select_project(&active);
+        }
+        self.workspace = workspace;
+        self.sync_active_id();
+        self.export_workspace_str()
+    }
 }
 
 #[wasm_bindgen]
@@ -257,6 +398,7 @@ impl CanvasEngine {
         Self {
             workspace,
             active_id,
+            client_id,
         }
     }
 
@@ -435,6 +577,33 @@ impl CanvasEngine {
         self.active_entry()
             .map_or(0, |entry| entry.doc.redo_depth())
     }
+
+    /// Deletes a project and returns the remaining project list JSON.
+    ///
+    /// # Errors
+    /// Returns a JS string error if the project id is invalid or missing.
+    pub fn delete_project_json(&mut self, raw_id: &str) -> Result<String, JsValue> {
+        self.delete_project_str(raw_id)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Exports all projects and visible nodes as JSON for local persistence.
+    ///
+    /// # Errors
+    /// Returns a JS string error if serialization fails.
+    pub fn export_workspace_json(&self) -> Result<String, JsValue> {
+        self.export_workspace_str()
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Restores a workspace snapshot previously produced by [`Self::export_workspace_json`].
+    ///
+    /// # Errors
+    /// Returns a JS string error if restore fails.
+    pub fn restore_workspace_json(&mut self, snapshot_json: &str) -> Result<String, JsValue> {
+        self.restore_workspace_str(snapshot_json)
+            .map_err(|e| JsValue::from_str(&e))
+    }
 }
 
 #[cfg(test)]
@@ -528,5 +697,25 @@ mod tests {
         assert!(matches!(redone, Ok(ref s) if s.contains("MoveNode")));
         let nodes_after_redo = engine.visible_nodes_str();
         assert!(matches!(nodes_after_redo, Ok(ref s) if s.contains("\"x\":80.0,\"y\":95.0")));
+    }
+
+    #[test]
+    fn workspace_export_restore_and_delete_roundtrip() {
+        let mut engine = CanvasEngine::new(1);
+        let create_cmd = r#"{"CreateNode":{"kind":"Rectangle","x":12.0,"y":18.0,"width":70.0,"height":40.0,"z_index":1}}"#;
+        assert!(engine.dispatch_command_str(create_cmd).is_ok());
+        assert!(engine.create_project_str("proj-2", "Project 2").is_ok());
+        let exported = engine.export_workspace_str();
+        assert!(exported.is_ok());
+        let mut restored = CanvasEngine::new(1);
+        if let Ok(json) = exported {
+            assert!(restored.restore_workspace_str(&json).is_ok());
+        }
+        assert!(restored.select_project_str("proj-1").is_ok());
+        let nodes = restored.visible_nodes_str();
+        assert!(matches!(nodes, Ok(ref s) if s.contains("\"x\":12.0") && s.contains("\"y\":18.0")));
+        assert!(restored.delete_project_str("proj-2").is_ok());
+        let list = restored.list_projects_str();
+        assert!(matches!(list, Ok(ref s) if s.contains("proj-1") && !s.contains("proj-2")));
     }
 }

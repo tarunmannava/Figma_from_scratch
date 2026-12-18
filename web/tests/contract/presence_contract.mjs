@@ -147,7 +147,7 @@ async function main() {
     assert.equal(bridge.projectSaveStatus("proj-1"), "Saved");
 
     await sync.connectProject("proj-1");
-    const wsPair = sockets.get("ws://127.0.0.1:8787/ws/v1/projects/proj-1");
+    const wsPair = sockets.get("ws://127.0.0.1:8787/ws/v1/projects/proj-1?token=tok-test");
     assert.ok(wsPair);
 
     // Non-finite cursor coordinates are rejected without sending.

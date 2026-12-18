@@ -1,78 +1,65 @@
 {
   "version": 1,
-  "active_sprint": "Sprint 2 — Live Server Sync, Scene Tree, & Undo/Redo",
+  "active_sprint": "Sprint 4 — Client Identity, Reconnect Catch-Up & Snapshot Compaction",
   "max_critic_retries": 3,
-  "tasks_since_retro": 4,
+  "tasks_since_retro": 0,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
-      "id": "T006",
+      "id": "T014",
       "feature_id": "F2.1",
-      "title": "Connect web CanvasBridge to collab-server REST/WS APIs & server-backed SaveStatus",
-      "status": "done",
-      "retry_count": 0,
-      "files_scope": [
-        "web/src/bridge/protocol.ts",
-        "web/src/bridge/engine.ts",
-        "web/src/bridge/sync.ts",
-        "web/src/ui/app.ts",
-        "web/tests/bombadil/canvas.spec.ts"
-      ],
-      "acceptance_criteria": [
-        "Web client authenticates with session token, creates/loads projects via /api/v1/projects, and streams ops over /ws/v1/projects/:id",
-        "SaveStatus transitions Saving -> Saved only on server ack_hash match and falls back to SaveError on disconnect",
-        "Adversarial/integration test proves two browser clients converge on same project while a second project stays isolated"
-      ]
-    },
-    {
-      "id": "T007",
-      "feature_id": "F1.1",
-      "title": "Hierarchical parent/child scene tree, fractional z-order, & cycle-free reparenting",
-      "status": "done",
-      "retry_count": 0,
-      "files_scope": [
-        "crates/canvas-core/src/scene.rs",
-        "crates/canvas-core/src/ops.rs",
-        "crates/verify-harness/src/lib.rs",
-        "spec/formal/crdt_sync.tla"
-      ],
-      "acceptance_criteria": [
-        "ReparentNode op supports moving nodes into Frames with deterministic fractional order",
-        "proptest and DST prove concurrent reparenting never introduces parent cycles across any op arrival order"
-      ]
-    },
-    {
-      "id": "T008",
-      "feature_id": "F2.1",
-      "title": "Ephemeral collaborator cursors & selection presence (separate from op-log)",
-      "status": "done",
+      "title": "Adopt the server-derived ClientId before sending ops",
+      "status": "todo",
       "retry_count": 0,
       "files_scope": [
         "crates/collab-server/src/main.rs",
+        "crates/canvas-wasm/src/lib.rs",
+        "web/src/bridge/engine.ts",
         "web/src/bridge/sync.ts",
-        "web/src/renderer/canvas2d.ts",
-        "web/tests/bombadil/canvas.spec.ts"
+        "web/src/main.ts",
+        "web/tests/contract/sync_contract.mjs"
       ],
       "acceptance_criteria": [
-        "Cursor broadcasts never write to SQLite project_ops or mark project UnsavedChanges",
-        "Server test proves Viewer can send cursor awareness or is restricted cleanly without mutating state_hash"
+        "Connect returns the session ClientId and the local engine uses that id for new ops",
+        "A session whose ClientId is not 1 can create a node and reach Saved",
+        "sync_contract proves two clients with server-assigned ids converge"
       ]
     },
     {
-      "id": "T009",
-      "feature_id": "F2.2",
-      "title": "Transaction-grouped per-user Undo/Redo (Cmd+Z) with compensating inverse ops",
-      "status": "done",
-      "retry_count": 1,
+      "id": "T015",
+      "feature_id": "F2.1",
+      "title": "Reconnect catch-up applies missed remote ops",
+      "status": "todo",
+      "retry_count": 0,
       "files_scope": [
-        "crates/canvas-core/src/ops.rs",
-        "crates/verify-harness/src/lib.rs",
+        "crates/collab-server/src/main.rs",
+        "crates/collab-server/src/store.rs",
+        "web/src/bridge/sync.ts",
         "web/src/ui/app.ts",
+        "web/tests/contract/sync_contract.mjs",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
-        "Dragging a shape groups pointermove edits into one undoable gesture",
-        "Undo only reverts local client's edits without clobbering concurrent remote client edits"
+        "After a disconnect, reconnect loads ops the client missed and state_hash matches the server",
+        "Visible SaveStatus returns to Saved after catch-up when no local edits remain",
+        "Bombadil still sees Connect controls with offsetWidth > 0 and SaveStatus stays valid"
+      ]
+    },
+    {
+      "id": "T016",
+      "feature_id": "F2.1",
+      "title": "Compact project ops into a durable snapshot",
+      "status": "todo",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/collab-server/src/main.rs",
+        "crates/collab-server/src/store.rs",
+        "crates/collab-server/migrations/0001_init.sql"
+      ],
+      "acceptance_criteria": [
+        "A snapshot stores the current state_hash and later reopen replay matches that hash",
+        "Compaction does not drop ops newer than the snapshot",
+        "cargo test -p collab-server covers close and reopen after compaction"
       ]
     }
   ]

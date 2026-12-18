@@ -6,38 +6,70 @@
     <title>Figma From Scratch — Workbench</title>
   </head>
   <body>
-    <div class="workbench">
-      <header class="topbar" id="topbar">
-        <div class="topbar-group">
+    <div id="app-shell">
+      <section id="projects-hub" class="projects-hub">
+        <header class="hub-header">
           <span class="brand">Canvas Studio</span>
-          <select id="project-select" class="tool-select" aria-label="Active Project"></select>
-          <button id="btn-new-project" class="tool-btn" type="button">+ Project</button>
-          <button id="btn-rect" class="tool-btn" type="button">+ Rectangle</button>
-          <button id="btn-ellipse" class="tool-btn" type="button">+ Ellipse</button>
-        </div>
-        <div class="topbar-group">
-          <button id="btn-save" class="tool-btn" type="button">Save</button>
-          <span id="save-status" class="status-badge status-saved">Saved</span>
-          <span id="zoom-readout" class="mono-pill">100%</span>
-          <span id="status" class="mono-pill">booting wasm...</span>
-        </div>
-      </header>
+          <div class="topbar-group">
+            <button id="btn-hub-create" class="tool-btn" type="button">Create</button>
+            <button id="btn-open-project" class="tool-btn" type="button">Open</button>
+          </div>
+        </header>
+        <div id="projects-list" class="projects-list"></div>
+      </section>
 
-      <aside class="rail rail-left" id="layers-panel">
-        <div class="rail-header">Layers</div>
-        <ul id="layers-list" class="layers-list"></ul>
-      </aside>
+      <div class="workbench" id="editor-workbench" hidden>
+        <header class="topbar" id="topbar">
+          <div class="topbar-group">
+            <button id="btn-back-hub" class="tool-btn" type="button">Projects</button>
+            <span class="brand">Canvas Studio</span>
+            <div id="project-tabs" class="project-tabs"></div>
+            <button id="btn-new-project" class="tool-btn" type="button">New</button>
+            <div class="tool-menu">
+              <button id="btn-insert" class="tool-btn" type="button" aria-haspopup="true" aria-expanded="false">Insert</button>
+              <div id="insert-menu" class="tool-menu-panel" hidden>
+                <button id="btn-rect" class="tool-btn" type="button">+ Rectangle</button>
+                <button id="btn-ellipse" class="tool-btn" type="button">+ Ellipse</button>
+                <button id="btn-frame" class="tool-btn" type="button">+ Frame</button>
+              </div>
+            </div>
+            <button id="btn-undo" class="tool-btn" type="button">Undo</button>
+            <button id="btn-redo" class="tool-btn" type="button">Redo</button>
+          </div>
+          <div class="topbar-group">
+            <div class="tool-menu">
+              <button id="btn-collab" class="tool-btn" type="button" aria-haspopup="true" aria-expanded="false">Collab</button>
+              <div id="collab-menu" class="tool-menu-panel tool-menu-panel-right" hidden>
+                <input id="collab-server-url" class="tool-input" type="text" placeholder="Server URL" aria-label="Collab server URL" />
+                <input id="collab-token" class="tool-input" type="password" placeholder="Token" aria-label="Collab token" />
+                <button id="btn-collab-connect" class="tool-btn" type="button">Connect</button>
+                <span id="collab-status" class="mono-pill">offline</span>
+              </div>
+            </div>
+            <button id="btn-save" class="tool-btn" type="button">Save</button>
+            <span id="save-status" class="status-badge status-saved">Saved</span>
+            <span id="zoom-readout" class="mono-pill">100%</span>
+            <span id="status" class="mono-pill">booting wasm...</span>
+          </div>
+        </header>
 
-      <main class="stage" id="canvas-stage">
-        <canvas id="viewport"></canvas>
-      </main>
+        <aside class="rail rail-left" id="layers-panel">
+          <div class="rail-header">Layers</div>
+          <ul id="layers-list" class="layers-list"></ul>
+        </aside>
 
-      <aside class="rail rail-right" id="inspector-panel">
-        <div class="rail-header">Inspector</div>
-        <div id="inspector-content" class="inspector-body">
-          <span class="muted-empty">Select a layer</span>
-        </div>
-      </aside>
+        <main class="stage" id="canvas-stage">
+          <canvas id="viewport"></canvas>
+          <div id="remote-cursors" class="remote-cursors" hidden></div>
+        </main>
+
+        <aside class="rail rail-right" id="inspector-panel">
+          <div class="rail-header">Inspector</div>
+          <div id="inspector-content" class="inspector-body">
+            <span class="muted-empty">Select a layer</span>
+          </div>
+        </aside>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

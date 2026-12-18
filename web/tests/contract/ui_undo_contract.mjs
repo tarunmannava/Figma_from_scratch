@@ -21,6 +21,7 @@ function createMockElement(tagName) {
     type: "",
     className: "",
     selected: false,
+    disabled: false,
     width: 800,
     height: 600,
     classList: {
@@ -132,10 +133,16 @@ function setupMockDomGlobals() {
     createElement(tag) {
       return createMockElement(tag);
     },
+    getElementById() {
+      return null;
+    },
   };
 
   globalThis.window = mockWindow;
   globalThis.document = mockDocument;
+  globalThis.HTMLElement = class HTMLElement {};
+  globalThis.HTMLButtonElement = class HTMLButtonElement {};
+  globalThis.HTMLSelectElement = class HTMLSelectElement {};
   globalThis.HTMLInputElement = MockInputElement;
   globalThis.HTMLTextAreaElement = MockTextAreaElement;
 
@@ -191,6 +198,8 @@ async function main() {
       saveButton: createMockElement("button"),
       rectButton: createMockElement("button"),
       ellipseButton: createMockElement("button"),
+      undoButton: createMockElement("button"),
+      redoButton: createMockElement("button"),
     };
 
     mountCanvasApp(bridge, dom);
@@ -221,6 +230,24 @@ async function main() {
     });
     assert.equal(bridge.undoDepth(), 2);
     assert.ok(dom.inspectorEl.textContent.includes("X98Y79W140H90"));
+
+    // Visible Undo button reverts the same grouped drag as Cmd+Z.
+    assert.equal(dom.undoButton.disabled, false);
+    dom.undoButton.dispatchEvent({ type: "click" });
+    assert.deepEqual(bridge.snapshot().nodes[0].bounds, {
+      x: 28,
+      y: 24,
+      width: 140,
+      height: 90,
+    });
+    assert.equal(dom.redoButton.disabled, false);
+    dom.redoButton.dispatchEvent({ type: "click" });
+    assert.deepEqual(bridge.snapshot().nodes[0].bounds, {
+      x: 98,
+      y: 79,
+      width: 140,
+      height: 90,
+    });
 
     // Single Cmd+Z reverts entire multi-pointermove drag back to (28, 24).
     mockWindow.dispatchEvent({

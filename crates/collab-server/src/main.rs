@@ -13,9 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use canvas_core::{
@@ -35,12 +36,24 @@ struct RoomEvent {
     payload: String,
 }
 
+const ALLOWED_ORIGINS: [&str; 3] = [
+    "http://127.0.0.1:4173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+];
+
 #[derive(Clone)]
 struct AppState {
     store: Arc<ProjectStore>,
     auth: Arc<AuthRegistry>,
     rooms: Arc<Mutex<BTreeMap<ProjectId, broadcast::Sender<RoomEvent>>>>,
     next_conn_id: Arc<AtomicU64>,
+    peer_editor_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WsAuthQuery {
+    token: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -147,7 +160,48 @@ fn new_app_state(store: ProjectStore, auth: AuthRegistry) -> AppState {
         auth: Arc::new(auth),
         rooms: Arc::new(Mutex::new(BTreeMap::new())),
         next_conn_id: Arc::new(AtomicU64::new(1)),
+        peer_editor_token: None,
     }
+}
+
+fn origin_allowed(origin: &str) -> bool {
+    ALLOWED_ORIGINS.contains(&origin)
+}
+
+fn apply_cors_headers(headers: &mut HeaderMap, origin: &str) {
+    if let Ok(value) = HeaderValue::from_str(origin) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    }
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("authorization, content-type"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, POST, OPTIONS"),
+    );
+    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+}
+
+async fn cors_middleware(request: Request, next: Next) -> Response {
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .filter(|origin| origin_allowed(origin))
+        .map(str::to_owned);
+    if request.method() == Method::OPTIONS {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        if let Some(origin) = origin.as_deref() {
+            apply_cors_headers(response.headers_mut(), origin);
+        }
+        return response;
+    }
+    let mut response = next.run(request).await;
+    if let Some(origin) = origin.as_deref() {
+        apply_cors_headers(response.headers_mut(), origin);
+    }
+    response
 }
 
 fn build_router(state: AppState) -> Router {
@@ -157,6 +211,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/v1/projects/:id", get(get_project))
         .route("/api/v1/projects/:id/snapshots", post(create_snapshot))
         .route("/ws/v1/projects/:id", get(ws_project_handler))
+        .layer(middleware::from_fn(cors_middleware))
         .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES))
         .with_state(state)
 }
@@ -165,19 +220,46 @@ fn build_router(state: AppState) -> Router {
 async fn main() {
     tracing_subscriber::fmt::init();
 
-    let store = match ProjectStore::open_file(Path::new("collab_projects.db")) {
+    let db_path = std::env::var("COLLAB_DB").unwrap_or_else(|_| "collab_projects.db".to_string());
+    let store = match ProjectStore::open_file(Path::new(&db_path)) {
         Ok(s) => s,
         Err(err) => {
             warn!("failed to open sqlite store: {err}");
             return;
         }
     };
-    let auth = AuthRegistry::new(vec![
-        "http://127.0.0.1:4173".to_string(),
-        "http://127.0.0.1:5173".to_string(),
-        "http://localhost:5173".to_string(),
-    ]);
-    let state = new_app_state(store, auth);
+    let auth = AuthRegistry::new(
+        ALLOWED_ORIGINS
+            .iter()
+            .map(|origin| (*origin).to_string())
+            .collect(),
+    );
+    let dev_token = std::env::var("COLLAB_DEV_TOKEN").ok();
+    let peer_token = std::env::var("COLLAB_DEV_PEER_TOKEN").ok();
+    if let Some(token) = dev_token.as_deref() {
+        let _ = auth.register_session(
+            token,
+            SessionIdentity {
+                user_id: "alice".to_string(),
+                client_id: canvas_core::ClientId(1),
+                project_roles: BTreeMap::new(),
+            },
+        );
+    }
+    if let Some(token) = peer_token.as_deref() {
+        let _ = auth.register_session(
+            token,
+            SessionIdentity {
+                user_id: "bob".to_string(),
+                client_id: canvas_core::ClientId(20),
+                project_roles: BTreeMap::new(),
+            },
+        );
+    }
+    let mut state = new_app_state(store, auth);
+    if dev_token.is_some() {
+        state.peer_editor_token = peer_token;
+    }
     let app = build_router(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 8787));
@@ -229,6 +311,11 @@ async fn create_project(
     state
         .auth
         .grant_project_role(&token, summary.id.clone(), Role::Owner)?;
+    if let Some(peer) = state.peer_editor_token.as_deref() {
+        let _ = state
+            .auth
+            .grant_project_role(peer, summary.id.clone(), Role::Editor);
+    }
     Ok((StatusCode::CREATED, Json(ProjectSummaryDto::from(summary))))
 }
 
@@ -277,11 +364,21 @@ async fn create_snapshot(
 async fn ws_project_handler(
     ws: WebSocketUpgrade,
     AxumPath(raw_id): AxumPath<String>,
+    Query(query): Query<WsAuthQuery>,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     state.auth.check_origin(&headers)?;
-    let (_, identity) = state.auth.authenticate_headers(&headers)?;
+    let identity = if headers.contains_key(header::AUTHORIZATION) {
+        state.auth.authenticate_headers(&headers)?.1
+    } else if let Some(token) = query.token.as_deref() {
+        state.auth.authenticate_token(token)?.1
+    } else {
+        return Err(ApiError::unauthorized(
+            "missing_auth",
+            "missing authorization header",
+        ));
+    };
     let project_id = parse_project_id(&raw_id)?;
     let role = state
         .auth
@@ -1132,5 +1229,59 @@ mod tests {
             .load_project(&pid_a)
             .map_or(0, |e| e.doc.state_hash());
         assert_eq!(final_hash, initial_hash);
+    }
+
+    #[tokio::test]
+    async fn browser_ws_query_token_and_allowlisted_cors() {
+        let Some((addr, state)) = spawn_test_server().await else {
+            return;
+        };
+        assert!(state.store.create_project("proj-a", "A").is_ok());
+        register_user(
+            &state,
+            "tok-alice",
+            "alice",
+            10,
+            vec![("proj-a", Role::Owner)],
+        );
+
+        let Ok(mut stream) = tokio::net::TcpStream::connect(addr).await else {
+            return;
+        };
+        let req = format!(
+            "OPTIONS /api/v1/projects HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://127.0.0.1:4173\r\nAccess-Control-Request-Method: GET\r\nAccess-Control-Request-Headers: authorization\r\nConnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(req.as_bytes()).await;
+        let mut raw = String::new();
+        let _ = stream.read_to_string(&mut raw).await;
+        assert!(raw.contains("HTTP/1.1 204"));
+        assert!(raw
+            .to_ascii_lowercase()
+            .contains("access-control-allow-origin: http://127.0.0.1:4173"));
+
+        let Ok(mut evil) = tokio::net::TcpStream::connect(addr).await else {
+            return;
+        };
+        let evil_req = format!(
+            "OPTIONS /api/v1/projects HTTP/1.1\r\nHost: {addr}\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n"
+        );
+        let _ = evil.write_all(evil_req.as_bytes()).await;
+        let mut evil_raw = String::new();
+        let _ = evil.read_to_string(&mut evil_raw).await;
+        assert!(!evil_raw
+            .to_ascii_lowercase()
+            .contains("access-control-allow-origin:"));
+
+        let ws_url = format!("ws://{addr}/ws/v1/projects/proj-a?token=tok-alice");
+        let Some(query_req) = ws_request(&ws_url, None, Some("http://127.0.0.1:4173")) else {
+            return;
+        };
+        assert!(tokio_tungstenite::connect_async(query_req).await.is_ok());
+
+        let bare_url = format!("ws://{addr}/ws/v1/projects/proj-a");
+        let Some(bare_req) = ws_request(&bare_url, None, Some("http://127.0.0.1:4173")) else {
+            return;
+        };
+        assert!(tokio_tungstenite::connect_async(bare_req).await.is_err());
     }
 }

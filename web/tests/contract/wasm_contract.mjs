@@ -136,4 +136,14 @@ assert.deepEqual(JSON.parse(engineU.visible_nodes_json())[0].bounds, {
   height: 80,
 });
 
+const exported = engineA.export_workspace_json();
+const engineR = new CanvasEngine(1n);
+engineR.restore_workspace_json(exported);
+engineR.select_project_json("proj-1");
+const restoredNodes = JSON.parse(engineR.visible_nodes_json());
+assert.equal(restoredNodes.length, 1);
+engineR.delete_project_json("proj-2");
+const remaining = JSON.parse(engineR.list_projects_json());
+assert.equal(remaining.some((p) => p.id === "proj-2"), false);
+
 console.log("[PASS] WASM <-> TS protocol contract verified.");

@@ -7,7 +7,7 @@
 1. **Multi-Project Isolation (`F1.3`)**: Every project has a validated `ProjectId`, isolated CRDT `Document`, isolated `/ws/v1/projects/:id` room, and independent `SaveStatus` (`Saved` / `UnsavedChanges` / `Saving` / `SaveError`).
 2. **Ephemeral vs. Persistent State**: Cursors and live drag previews stay ephemeral; only committed `Command -> Op` edits touch `project_ops` or `UnsavedChanges`.
 3. **Pure Deterministic Core (`canvas-core`)**: Any op delivery order converges to the same `state_hash()`. Zero clock, `HashMap`, I/O, `unsafe`, `unwrap()`, or `panic!()`.
-4. **Thin Read-Only UI (`web/`)**: Locked 4-zone workbench (`topbar`, `layers`, `canvas-stage`, `inspector`) + `tokens.css`; all mutations go through `Command`s.
+4. **Multi-View App Shell (`web/`)**: `tokens.css`-styled **Projects Hub** (all projects, independent `SaveStatus` badges, node counts, Create/Open/Delete, reload persistence via `localStorage`/`IndexedDB` + optional `collab-server`) and **Editor** (active project name, New project, 4-zone workbench). Other projects are chosen on the Hub, not listed inside the editor. UI features ship as vertical slices with visible controls; mutations go through `Command`s.
 5. **Secure APIs & Replayable SQLite**: Project-scoped `/api/v1/...` routes, server-derived `ClientId`, role checks (`Owner`/`Editor`/`Viewer`), `64 KiB` frame bounds, forward-only `migrations/*.sql`, and close/reopen replay proofs.
 
 ## Phases

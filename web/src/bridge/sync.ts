@@ -234,10 +234,25 @@ export class CollabSyncClient {
     connectWs = true,
   ): Promise<ProjectSummary> {
     assertValidProjectId(id);
-    const summary = await this.requestJson<ProjectSummary>("/api/v1/projects", {
-      method: "POST",
-      body: JSON.stringify({ id, name }),
-    });
+    let summary: ProjectSummary;
+    try {
+      summary = await this.requestJson<ProjectSummary>("/api/v1/projects", {
+        method: "POST",
+        body: JSON.stringify({ id, name }),
+      });
+    } catch (err) {
+      try {
+        await this.loadProject(id, connectWs);
+        const existing = await this.listProjects();
+        const found = existing.find((project) => project.id === id);
+        if (found) {
+          return found;
+        }
+      } catch {
+        // Fall through to the original create error.
+      }
+      throw err;
+    }
     this.bridge.ensureProject(summary.id, summary.name);
     if (summary.state_hash === this.bridge.projectStateHash(summary.id)) {
       this.bridge.ackSaved(summary.state_hash, summary.id);
@@ -691,7 +706,7 @@ export class CollabSyncClient {
 
   private toWsUrl(projectId: string): string {
     const wsBase = this.baseUrl.replace(/^http:\/\//i, "ws://").replace(/^https:\/\//i, "wss://");
-    return `${wsBase}/ws/v1/projects/${encodeURIComponent(projectId)}`;
+    return `${wsBase}/ws/v1/projects/${encodeURIComponent(projectId)}?token=${encodeURIComponent(this.token)}`;
   }
 }
 

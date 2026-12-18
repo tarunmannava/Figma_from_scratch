@@ -338,4 +338,21 @@ impl WorkspaceStore {
     pub fn summaries(&self) -> Vec<ProjectSummary> {
         self.projects.values().map(ProjectEntry::summary).collect()
     }
+
+    /// Deletes `id` and keeps at least one project so the workspace never becomes empty.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ProjectNotFound`] if the project does not exist.
+    pub fn delete_project(&mut self, id: &ProjectId) -> Result<(), CoreError> {
+        if self.projects.remove(id).is_none() {
+            return Err(CoreError::ProjectNotFound);
+        }
+        if self.active_project.as_ref() == Some(id) {
+            self.active_project = self.projects.keys().next().cloned();
+        }
+        if self.projects.is_empty() {
+            let _ = self.create_project("proj-1", "Project 1");
+        }
+        Ok(())
+    }
 }

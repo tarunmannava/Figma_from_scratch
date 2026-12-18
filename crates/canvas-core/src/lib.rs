@@ -176,4 +176,25 @@ mod tests {
             assert_eq!(entry_a.save_status, SaveStatus::Saved);
         }
     }
+
+    #[test]
+    fn delete_project_keeps_workspace_non_empty_and_isolated() {
+        let mut ws = WorkspaceStore::new(ClientId(1));
+        assert!(ws.create_project("proj-a", "A").is_ok());
+        assert!(ws.create_project("proj-b", "B").is_ok());
+        let proj_a = ProjectId::parse("proj-a");
+        let proj_b = ProjectId::parse("proj-b");
+        assert!(proj_a.is_some() && proj_b.is_some());
+        if let (Some(a), Some(b)) = (proj_a, proj_b) {
+            assert!(ws.delete_project(&a).is_ok());
+            assert!(ws.get(&a).is_none());
+            assert!(ws.get(&b).is_some());
+            assert!(ws.delete_project(&b).is_ok());
+            assert_eq!(ws.summaries().len(), 1);
+            assert_eq!(
+                ws.active_project_id().map(ProjectId::as_str),
+                Some("proj-1")
+            );
+        }
+    }
 }

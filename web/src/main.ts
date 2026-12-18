@@ -10,11 +10,11 @@ async function bootstrap(): Promise<void> {
   const zoomEl = document.getElementById("zoom-readout");
   const layersEl = document.getElementById("layers-list");
   const inspectorEl = document.getElementById("inspector-content");
-  const projectSelectEl = document.getElementById("project-select");
-  const newProjectButton = document.getElementById("btn-new-project");
   const saveButton = document.getElementById("btn-save");
   const rectButton = document.getElementById("btn-rect");
   const ellipseButton = document.getElementById("btn-ellipse");
+  const undoButton = document.getElementById("btn-undo");
+  const redoButton = document.getElementById("btn-redo");
 
   if (
     !(canvas instanceof HTMLCanvasElement) ||
@@ -23,11 +23,11 @@ async function bootstrap(): Promise<void> {
     !(zoomEl instanceof HTMLElement) ||
     !(layersEl instanceof HTMLElement) ||
     !(inspectorEl instanceof HTMLElement) ||
-    !(projectSelectEl instanceof HTMLSelectElement) ||
-    !(newProjectButton instanceof HTMLButtonElement) ||
     !(saveButton instanceof HTMLButtonElement) ||
     !(rectButton instanceof HTMLButtonElement) ||
-    !(ellipseButton instanceof HTMLButtonElement)
+    !(ellipseButton instanceof HTMLButtonElement) ||
+    !(undoButton instanceof HTMLButtonElement) ||
+    !(redoButton instanceof HTMLButtonElement)
   ) {
     return;
   }
@@ -40,11 +40,11 @@ async function bootstrap(): Promise<void> {
     zoomEl,
     layersEl,
     inspectorEl,
-    projectSelectEl,
-    newProjectButton,
     saveButton,
     rectButton,
     ellipseButton,
+    undoButton,
+    redoButton,
   });
 }
 

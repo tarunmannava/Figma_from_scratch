@@ -103,6 +103,20 @@ export class CanvasBridge {
     return this.snapshot();
   }
 
+  public deleteProject(id: string): EngineSnapshot {
+    this.engine.delete_project_json(id);
+    return this.snapshot();
+  }
+
+  public exportWorkspaceJson(): string {
+    return this.engine.export_workspace_json();
+  }
+
+  public restoreWorkspaceJson(snapshotJson: string): EngineSnapshot {
+    this.engine.restore_workspace_json(snapshotJson);
+    return this.snapshot();
+  }
+
   public selectProject(id: string): EngineSnapshot {
     this.engine.select_project_json(id);
     return this.snapshot();

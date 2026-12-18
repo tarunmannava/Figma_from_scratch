@@ -1,7 +1,13 @@
 import { CanvasBridge } from "../bridge/engine";
+import {
+  loadShellState,
+  loadWorkspaceSnapshot,
+  saveShellState,
+  saveWorkspaceSnapshot,
+} from "../bridge/persist";
 import type { Camera, NodeId, ProjectSummary, SaveStatus, VisibleNode } from "../bridge/protocol";
 import { CollabSyncClient } from "../bridge/sync";
-import { renderScene } from "../renderer/canvas2d";
+import { renderScene, type CollaboratorCursor } from "../renderer/canvas2d";
 
 export interface WorkbenchDom {
   canvas: HTMLCanvasElement;
@@ -10,11 +16,13 @@ export interface WorkbenchDom {
   zoomEl: HTMLElement;
   layersEl: HTMLElement;
   inspectorEl: HTMLElement;
-  projectSelectEl: HTMLSelectElement;
-  newProjectButton: HTMLButtonElement;
+  projectSelectEl?: HTMLSelectElement;
+  newProjectButton?: HTMLButtonElement;
   saveButton: HTMLButtonElement;
   rectButton: HTMLButtonElement;
   ellipseButton: HTMLButtonElement;
+  undoButton: HTMLButtonElement;
+  redoButton: HTMLButtonElement;
 }
 
 export interface MountCanvasOptions {
@@ -35,7 +43,7 @@ export function mountCanvasApp(
   const queryServer = params.get("server")?.trim() ?? "";
   const queryToken = params.get("token")?.trim() ?? "";
   const queryProject = params.get("project")?.trim() || undefined;
-  const sync =
+  let sync: CollabSyncClient | null =
     options?.sync ??
     (queryServer.length > 0 && queryToken.length > 0
       ? new CollabSyncClient(bridge, { baseUrl: queryServer, token: queryToken })
@@ -65,6 +73,31 @@ export function mountCanvasApp(
 
   let nextProjectNum = 2;
   let drag: DragState = { mode: "idle" };
+  const lookup = (id: string): HTMLElement | null =>
+    typeof document.getElementById === "function" ? document.getElementById(id) : null;
+  const hubEl = lookup("projects-hub");
+  const editorEl = lookup("editor-workbench");
+  const projectsListEl = lookup("projects-list");
+  const projectTabsEl = lookup("project-tabs");
+  const hubCreateButton = lookup("btn-hub-create");
+  const hubOpenButton = lookup("btn-open-project");
+  const backHubButton = lookup("btn-back-hub");
+  const frameButton = lookup("btn-frame");
+  const editorNewProjectButton = lookup("btn-new-project");
+  const collabUrlInput = lookup("collab-server-url");
+  const collabTokenInput = lookup("collab-token");
+  const collabConnectButton = lookup("btn-collab-connect");
+  const collabStatusEl = lookup("collab-status");
+  const remoteCursorReadout = lookup("remote-cursors");
+  const insertButton = lookup("btn-insert");
+  const insertMenu = lookup("insert-menu");
+  const collabButton = lookup("btn-collab");
+  const collabMenu = lookup("collab-menu");
+  const hasHub = hubEl instanceof HTMLElement && editorEl instanceof HTMLElement;
+  let view: "hub" | "editor" = hasHub ? "hub" : "editor";
+  let openTabs: string[] = [bridge.snapshot().activeProject.id];
+  let persistEnabled = !hasHub;
+  const queryView = params.get("view")?.trim() ?? "";
 
   const getCamera = (pid: string): Camera => {
     const existing = cameras.get(pid);
@@ -106,8 +139,31 @@ export function mountCanvasApp(
       selectedIds.set(pid, null);
     }
 
-    renderScene(ctx, rect.width, rect.height, camera, snap.nodes, selectedId);
-    renderProjectSelector(dom.projectSelectEl, snap.projects, pid);
+    const remoteCursors: CollaboratorCursor[] = sync
+      ? sync.getRemotePresence(pid).map((cursor) => ({
+          client_id: cursor.client_id,
+          user_id: cursor.user_id,
+          x: cursor.x,
+          y: cursor.y,
+          selected_id: cursor.selected_id,
+        }))
+      : [];
+    renderScene(ctx, rect.width, rect.height, camera, snap.nodes, selectedId, remoteCursors);
+    if (remoteCursorReadout instanceof HTMLElement) {
+      if (remoteCursors.length === 0) {
+        remoteCursorReadout.hidden = true;
+        remoteCursorReadout.textContent = "";
+      } else {
+        remoteCursorReadout.hidden = false;
+        remoteCursorReadout.textContent = remoteCursors.map((cursor) => cursor.user_id).join(", ");
+      }
+    }
+    if (collabStatusEl instanceof HTMLElement) {
+      collabStatusEl.textContent = sync ? sync.getConnectionState(pid) : "offline";
+    }
+    if (dom.projectSelectEl) {
+      renderProjectSelector(dom.projectSelectEl, snap.projects, pid);
+    }
     renderSaveBadge(dom.saveStatusEl, snap.activeProject.save_status);
     dom.zoomEl.textContent = `${Math.round(camera.zoom * 100)}%`;
     dom.statusEl.textContent = `nodes: ${snap.nodes.length} | hash: ${snap.stateHash}`;
@@ -117,51 +173,275 @@ export function mountCanvasApp(
       redraw();
     });
     renderInspector(dom.inspectorEl, snap.nodes, selectedId);
+    renderHubAndTabs(snap.projects, pid);
+    dom.undoButton.disabled = bridge.undoDepth() === 0;
+    dom.redoButton.disabled = bridge.redoDepth() === 0;
+    persistSoon();
   };
 
-  dom.projectSelectEl.addEventListener("change", () => {
-    const selectedId = dom.projectSelectEl.value;
-    if (selectedId) {
-      bridge.selectProject(selectedId);
-      redraw();
-      if (sync) {
-        void sync.loadProject(selectedId).catch(() => {
-          bridge.markSaveError(selectedId);
+  const applyUndo = (): void => {
+    finishDrag();
+    bridge.undo();
+    redraw();
+  };
+
+  const applyRedo = (): void => {
+    finishDrag();
+    bridge.redo();
+    redraw();
+  };
+
+  const persistSoon = (): void => {
+    if (!hasHub || !persistEnabled) {
+      return;
+    }
+    void saveWorkspaceSnapshot(bridge.exportWorkspaceJson()).catch(() => undefined);
+    void saveShellState({
+      view,
+      openTabs,
+      activeId: bridge.snapshot().activeProject.id,
+    }).catch(() => undefined);
+  };
+
+  const applyView = (): void => {
+    if (!(hubEl instanceof HTMLElement) || !(editorEl instanceof HTMLElement)) {
+      return;
+    }
+    const showHub = view === "hub";
+    hubEl.hidden = !showHub;
+    editorEl.hidden = showHub;
+    if (!showHub) {
+      resize();
+    }
+  };
+
+  const openProject = (projectId: string): void => {
+    bridge.selectProject(projectId);
+    openTabs = [projectId];
+    view = "editor";
+    applyView();
+    redraw();
+    if (sync) {
+      const name =
+        bridge.snapshot().projects.find((project) => project.id === projectId)?.name ?? projectId;
+      void sync.loadProject(projectId).catch(() => {
+        void sync?.createProject(projectId, name).catch(() => {
+          bridge.markSaveError(projectId);
           redraw();
         });
+      });
+    }
+  };
+
+  const showHub = (): void => {
+    view = "hub";
+    applyView();
+    redraw();
+  };
+
+  function renderHubAndTabs(projects: readonly ProjectSummary[], activeId: string): void {
+    if (projectsListEl instanceof HTMLElement) {
+      projectsListEl.replaceChildren();
+      for (const proj of projects) {
+        const card = document.createElement("article");
+        card.className = "project-card";
+        card.dataset.projectId = proj.id;
+
+        const title = document.createElement("div");
+        title.className = "project-card-title";
+        title.textContent = proj.name;
+
+        const meta = document.createElement("div");
+        meta.className = "project-card-meta";
+        const badge = document.createElement("span");
+        renderSaveBadge(badge, proj.save_status);
+        const count = document.createElement("span");
+        count.className = "mono-pill";
+        count.textContent = `${proj.node_count} nodes`;
+        meta.append(badge, count);
+
+        const actions = document.createElement("div");
+        actions.className = "project-card-actions";
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "tool-btn btn-open-project";
+        openBtn.textContent = "Open";
+        openBtn.addEventListener("click", () => openProject(proj.id));
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "tool-btn btn-delete-project";
+        deleteBtn.textContent = "Delete";
+        deleteBtn.addEventListener("click", () => {
+          bridge.deleteProject(proj.id);
+          openTabs = openTabs.filter((id) => id !== proj.id);
+          if (openTabs.length === 0) {
+            openTabs = [bridge.snapshot().activeProject.id];
+          }
+          redraw();
+        });
+        actions.append(openBtn, deleteBtn);
+        card.append(title, meta, actions);
+        projectsListEl.append(card);
       }
     }
-  });
 
-  dom.newProjectButton.addEventListener("click", () => {
+    if (projectTabsEl instanceof HTMLElement) {
+      projectTabsEl.replaceChildren();
+      const proj = projects.find((p) => p.id === activeId);
+      if (proj) {
+        const label = document.createElement("span");
+        label.className = "project-tab is-active";
+        label.dataset.projectId = proj.id;
+        const dirtyMarker = proj.save_status === "Saved" ? "" : " *";
+        label.textContent = `${proj.name}${dirtyMarker}`;
+        projectTabsEl.append(label);
+      }
+    }
+  }
+
+  if (dom.projectSelectEl) {
+    dom.projectSelectEl.addEventListener("change", () => {
+      const selectedId = dom.projectSelectEl?.value ?? "";
+      if (selectedId) {
+        bridge.selectProject(selectedId);
+        redraw();
+        if (sync) {
+          const name =
+            bridge.snapshot().projects.find((project) => project.id === selectedId)?.name ??
+            selectedId;
+          void sync.loadProject(selectedId).catch(() => {
+            void sync?.createProject(selectedId, name).catch(() => {
+              bridge.markSaveError(selectedId);
+              redraw();
+            });
+          });
+        }
+      }
+    });
+  }
+
+  const closeMenus = (): void => {
+    if (insertMenu instanceof HTMLElement) {
+      insertMenu.hidden = true;
+    }
+    if (collabMenu instanceof HTMLElement) {
+      collabMenu.hidden = true;
+    }
+    if (insertButton instanceof HTMLButtonElement) {
+      insertButton.setAttribute("aria-expanded", "false");
+    }
+    if (collabButton instanceof HTMLButtonElement) {
+      collabButton.setAttribute("aria-expanded", "false");
+    }
+  };
+
+  const bindMenu = (trigger: HTMLElement | null, panel: HTMLElement | null): void => {
+    if (!(trigger instanceof HTMLButtonElement) || !(panel instanceof HTMLElement)) {
+      return;
+    }
+    trigger.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const willOpen = panel.hidden;
+      closeMenus();
+      panel.hidden = !willOpen;
+      trigger.setAttribute("aria-expanded", willOpen ? "true" : "false");
+    });
+    panel.addEventListener("click", (event) => {
+      event.stopPropagation();
+    });
+  };
+
+  bindMenu(insertButton, insertMenu);
+  bindMenu(collabButton, collabMenu);
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("click", () => {
+      closeMenus();
+    });
+  }
+
+  const createAndOpenProject = (): void => {
     const num = nextProjectNum++;
     const id = `proj-${num}`;
     const name = `Project ${num}`;
-    const snap = bridge.createProject(id, name);
-    selectedIds.set(snap.activeProject.id, null);
-    redraw();
+    bridge.createProject(id, name);
+    selectedIds.set(id, null);
+    openProject(id);
     if (sync) {
       void sync.createProject(id, name).catch(() => {
         bridge.markSaveError(id);
         redraw();
       });
     }
-  });
+  };
+
+  if (dom.newProjectButton) {
+    dom.newProjectButton.addEventListener("click", () => {
+      createAndOpenProject();
+    });
+  }
+  if (editorNewProjectButton instanceof HTMLButtonElement && editorNewProjectButton !== dom.newProjectButton) {
+    editorNewProjectButton.addEventListener("click", () => {
+      createAndOpenProject();
+    });
+  }
 
   dom.saveButton.addEventListener("click", () => {
     bridge.saveActiveProject();
     redraw();
   });
 
-  if (sync) {
-    sync.onUpdate(() => redraw());
-    void sync.bootstrap(queryProject).catch(() => {
-      bridge.markSaveError();
+  const attachSync = (client: CollabSyncClient, preferredProjectId?: string): void => {
+    client.onUpdate(() => redraw());
+    void client.bootstrap(preferredProjectId).catch(() => {
+      if (collabStatusEl instanceof HTMLElement) {
+        collabStatusEl.textContent = "error";
+      }
       redraw();
+    });
+  };
+
+  if (sync) {
+    attachSync(sync, queryProject);
+  }
+
+  if (collabConnectButton instanceof HTMLButtonElement) {
+    collabConnectButton.addEventListener("click", () => {
+      const url =
+        collabUrlInput instanceof HTMLInputElement ? collabUrlInput.value.trim() : "";
+      const token =
+        collabTokenInput instanceof HTMLInputElement ? collabTokenInput.value.trim() : "";
+      if (url.length === 0 || token.length === 0) {
+        if (collabStatusEl instanceof HTMLElement) {
+          collabStatusEl.textContent = "need url+token";
+        }
+        return;
+      }
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          throw new Error("bad protocol");
+        }
+      } catch {
+        if (collabStatusEl instanceof HTMLElement) {
+          collabStatusEl.textContent = "need url+token";
+        }
+        return;
+      }
+      try {
+        sync?.dispose();
+        sync = new CollabSyncClient(bridge, { baseUrl: url, token });
+        attachSync(sync, bridge.snapshot().activeProject.id);
+        redraw();
+      } catch {
+        if (collabStatusEl instanceof HTMLElement) {
+          collabStatusEl.textContent = "error";
+        }
+      }
     });
   }
 
   dom.rectButton.addEventListener("click", () => {
+    closeMenus();
     const snapBefore = bridge.snapshot();
     const pid = snapBefore.activeProject.id;
     const z = nextZ(pid);
@@ -181,6 +461,7 @@ export function mountCanvasApp(
   });
 
   dom.ellipseButton.addEventListener("click", () => {
+    closeMenus();
     const snapBefore = bridge.snapshot();
     const pid = snapBefore.activeProject.id;
     const z = nextZ(pid);
@@ -199,12 +480,59 @@ export function mountCanvasApp(
     redraw();
   });
 
+  if (frameButton instanceof HTMLButtonElement) {
+    frameButton.addEventListener("click", () => {
+      closeMenus();
+      const snapBefore = bridge.snapshot();
+      const pid = snapBefore.activeProject.id;
+      const selectedId = selectedIds.get(pid) ?? null;
+      const selectedNode = selectedId
+        ? snapBefore.nodes.find(
+            (n) => n.id.client === selectedId.client && n.id.seq === selectedId.seq,
+          )
+        : undefined;
+      const z = nextZ(pid);
+      bridge.beginTransaction();
+      const { snapshot } = bridge.dispatch({
+        CreateNode: {
+          kind: "Frame",
+          x: z * 20,
+          y: z * 16,
+          width: 220,
+          height: 160,
+          z_index: z,
+        },
+      });
+      const frame = [...snapshot.nodes].reverse().find((n) => n.kind === "Frame");
+      if (frame && selectedNode && (selectedNode.id.client !== frame.id.client || selectedNode.id.seq !== frame.id.seq)) {
+        const order = typeof selectedNode.order === "string" && selectedNode.order.length > 0 ? selectedNode.order : "V";
+        bridge.dispatch({
+          ReparentNode: {
+            id: selectedNode.id,
+            parent: frame.id,
+            order,
+          },
+        });
+      }
+      bridge.commitTransaction();
+      selectedIds.set(pid, frame ? frame.id : null);
+      redraw();
+    });
+  }
+
   const finishDrag = (): void => {
     if (drag.mode === "moving" || drag.mode === "resizing") {
       bridge.commitTransaction();
     }
     drag = { mode: "idle" };
   };
+
+  dom.undoButton.addEventListener("click", () => {
+    applyUndo();
+  });
+  dom.redoButton.addEventListener("click", () => {
+    applyRedo();
+  });
 
   dom.canvas.addEventListener("pointerdown", (e) => {
     finishDrag();
@@ -278,6 +606,21 @@ export function mountCanvasApp(
     redraw();
   });
 
+  dom.canvas.addEventListener("pointermove", (e) => {
+    if (!sync) {
+      return;
+    }
+    const rect = dom.canvas.getBoundingClientRect();
+    const pid = bridge.snapshot().activeProject.id;
+    const camera = getCamera(pid);
+    const world = bridge.screenToWorld(camera, e.clientX - rect.left, e.clientY - rect.top);
+    sync.sendPresence(pid, {
+      x: world.x,
+      y: world.y,
+      selectedId: selectedIds.get(pid) ?? null,
+    });
+  });
+
   window.addEventListener("pointermove", (e) => {
     if (drag.mode === "idle") return;
     const pid = bridge.snapshot().activeProject.id;
@@ -345,18 +688,14 @@ export function mountCanvasApp(
     const key = e.key.toLowerCase();
     if (key === "z") {
       e.preventDefault();
-      finishDrag();
       if (e.shiftKey) {
-        bridge.redo();
+        applyRedo();
       } else {
-        bridge.undo();
+        applyUndo();
       }
-      redraw();
     } else if (key === "y" && e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      finishDrag();
-      bridge.redo();
-      redraw();
+      applyRedo();
     }
   });
 
@@ -373,8 +712,82 @@ export function mountCanvasApp(
     { passive: false },
   );
 
+  if (hubCreateButton instanceof HTMLButtonElement) {
+    hubCreateButton.addEventListener("click", () => {
+      const num = nextProjectNum++;
+      const id = `proj-${num}`;
+      const name = `Project ${num}`;
+      const snap = bridge.createProject(id, name);
+      selectedIds.set(snap.activeProject.id, null);
+      if (!openTabs.includes(snap.activeProject.id)) {
+        openTabs = [...openTabs, snap.activeProject.id];
+      }
+      redraw();
+      if (sync) {
+        void sync.createProject(id, name).catch(() => {
+          bridge.markSaveError(id);
+          redraw();
+        });
+      }
+    });
+  }
+
+  if (hubOpenButton instanceof HTMLButtonElement) {
+    hubOpenButton.addEventListener("click", () => {
+      const active = bridge.snapshot().activeProject.id;
+      openProject(openTabs[0] ?? active);
+    });
+  }
+
+  if (backHubButton instanceof HTMLButtonElement) {
+    backHubButton.addEventListener("click", () => {
+      showHub();
+    });
+  }
+
   window.addEventListener("resize", resize);
+  applyView();
   resize();
+
+  if (hasHub) {
+    void (async () => {
+      try {
+        const snapshotJson = await loadWorkspaceSnapshot();
+        if (snapshotJson) {
+          bridge.restoreWorkspaceJson(snapshotJson);
+        }
+        const shell = await loadShellState();
+        const restoredIds = bridge.snapshot().projects.map((p) => p.id);
+        for (const id of restoredIds) {
+          const match = /^proj-(\d+)$/.exec(id);
+          if (match?.[1]) {
+            nextProjectNum = Math.max(nextProjectNum, Number.parseInt(match[1], 10) + 1);
+          }
+        }
+        if (shell) {
+          openTabs = shell.openTabs.filter((id) =>
+            bridge.snapshot().projects.some((p) => p.id === id),
+          );
+          if (openTabs.length === 0) {
+            openTabs = [bridge.snapshot().activeProject.id];
+          }
+          if (shell.activeId) {
+            bridge.selectProject(shell.activeId);
+          }
+          view = queryView === "editor" ? "editor" : shell.view;
+        } else if (queryView === "editor") {
+          view = "editor";
+        }
+        persistEnabled = true;
+        applyView();
+        redraw();
+      } catch {
+        persistEnabled = true;
+        applyView();
+        redraw();
+      }
+    })();
+  }
 }
 
 function renderProjectSelector(
@@ -407,6 +820,38 @@ function renderSaveBadge(badgeEl: HTMLElement, status: SaveStatus): void {
   }
 }
 
+function nodeKey(id: NodeId): string {
+  return `${id.client}:${id.seq}`;
+}
+
+function layerDepth(node: VisibleNode, byId: Map<string, VisibleNode>): number {
+  let depth = 0;
+  let parent = node.parent;
+  const seen = new Set<string>();
+  while (parent) {
+    const key = nodeKey(parent);
+    if (seen.has(key)) {
+      break;
+    }
+    seen.add(key);
+    const parentNode = byId.get(key);
+    if (!parentNode) {
+      break;
+    }
+    depth += 1;
+    parent = parentNode.parent;
+  }
+  return depth;
+}
+
+function layerLabel(node: VisibleNode, nodes: readonly VisibleNode[]): string {
+  const sameKind = nodes.filter((other) => other.kind === node.kind).length;
+  if (sameKind <= 1) {
+    return node.kind;
+  }
+  return `${node.kind} ${node.id.seq}`;
+}
+
 function renderLayers(
   listEl: HTMLElement,
   nodes: readonly VisibleNode[],
@@ -414,13 +859,22 @@ function renderLayers(
   onSelect: (id: NodeId) => void,
 ): void {
   listEl.replaceChildren();
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    const node = nodes[i];
-    if (!node) continue;
+  const byId = new Map<string, VisibleNode>();
+  for (const node of nodes) {
+    byId.set(nodeKey(node.id), node);
+  }
+  for (const node of nodes) {
     const li = document.createElement("li");
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "layer-item";
+    const depth = layerDepth(node, byId);
+    if (btn.dataset) {
+      btn.dataset.depth = String(depth);
+    }
+    if (btn.style) {
+      btn.style.paddingLeft = `${8 + depth * 12}px`;
+    }
     const isSelected =
       selectedId !== null &&
       selectedId.client === node.id.client &&
@@ -429,13 +883,16 @@ function renderLayers(
       btn.classList.add("is-selected");
     }
 
+    const mark = document.createElement("span");
+    mark.className = `layer-mark layer-mark-${node.kind}`;
+    if (typeof mark.setAttribute === "function") {
+      mark.setAttribute("aria-hidden", "true");
+    }
     const nameSpan = document.createElement("span");
-    nameSpan.textContent = `${node.kind} #${node.id.seq}`;
-    const zSpan = document.createElement("span");
-    zSpan.className = "inspector-label";
-    zSpan.textContent = `z${node.z_index}`;
+    nameSpan.className = "layer-name";
+    nameSpan.textContent = layerLabel(node, nodes);
 
-    btn.append(nameSpan, zSpan);
+    btn.append(mark, nameSpan);
     btn.addEventListener("click", () => onSelect(node.id));
     li.append(btn);
     listEl.append(li);

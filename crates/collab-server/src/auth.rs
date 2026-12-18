@@ -271,6 +271,30 @@ impl AuthRegistry {
         Ok((token.to_string(), identity))
     }
 
+    /// Verifies a raw session token from a header or a browser WebSocket query.
+    ///
+    /// # Errors
+    /// Returns `401 Unauthorized` if the token is empty or unrecognized.
+    pub fn authenticate_token(&self, token: &str) -> Result<(String, SessionIdentity), ApiError> {
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(ApiError::unauthorized(
+                "invalid_token",
+                "invalid session token",
+            ));
+        }
+        let guard = self.tokens.lock().map_err(|_| ApiError {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            code: "auth_lock_poisoned",
+            message: "auth service unavailable".to_string(),
+        })?;
+        let identity = guard
+            .get(token)
+            .cloned()
+            .ok_or_else(|| ApiError::unauthorized("invalid_token", "invalid session token"))?;
+        Ok((token.to_string(), identity))
+    }
+
     /// Validates the `Origin` header (when provided by a browser) against the explicit allowlist.
     ///
     /// # Errors

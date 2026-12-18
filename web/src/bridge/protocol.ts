@@ -32,6 +32,8 @@ export interface VisibleNode {
   kind: NodeKind;
   bounds: Rect;
   z_index: number;
+  parent: NodeId | null;
+  order: string;
 }
 
 export interface Camera {

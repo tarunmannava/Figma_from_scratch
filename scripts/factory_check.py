@@ -59,6 +59,39 @@ def collect_repo_code_files() -> set[str]:
     return tracked
 
 
+def is_user_facing_feature(feat: dict[str, Any]) -> bool:
+    declared = list(feat.get("paths", [])) + list(feat.get("test_paths", []))
+    return any(
+        str(rel).startswith("web/src/")
+        or str(rel) == "web/index.html"
+        or str(rel).startswith("web/tests/bombadil/")
+        for rel in declared
+    )
+
+
+def collect_ui_source_text() -> str:
+    chunks: list[str] = []
+    index_html = ROOT / "web" / "index.html"
+    if index_html.exists():
+        chunks.append(index_html.read_text(encoding="utf-8"))
+    src_dir = ROOT / "web" / "src"
+    if src_dir.exists():
+        for path in src_dir.rglob("*"):
+            if path.is_file() and path.suffix in {".ts", ".tsx", ".css", ".html"}:
+                chunks.append(path.read_text(encoding="utf-8"))
+    return "\n".join(chunks)
+
+
+def collect_bombadil_text() -> str:
+    chunks: list[str] = []
+    bombadil_dir = ROOT / "web" / "tests" / "bombadil"
+    if bombadil_dir.exists():
+        for path in bombadil_dir.rglob("*"):
+            if path.is_file():
+                chunks.append(path.read_text(encoding="utf-8"))
+    return "\n".join(chunks)
+
+
 def check_feature_map() -> tuple[list[str], list[dict[str, Any]]]:
     errors: list[str] = []
     fmap_path = ROOT / "factory" / "feature_map.json"
@@ -74,6 +107,8 @@ def check_feature_map() -> tuple[list[str], list[dict[str, Any]]]:
     valid_statuses = {"planned", "scaffolded", "verified"}
     mapped_files: set[str] = set()
     active_features: list[dict[str, Any]] = []
+    ui_source = collect_ui_source_text()
+    bombadil_source = collect_bombadil_text()
 
     for feat in features:
         fid = feat.get("id", "<unknown>")
@@ -118,11 +153,24 @@ def check_feature_map() -> tuple[list[str], list[dict[str, Any]]]:
                 if sym not in combined_content:
                     errors.append(f"{fid}: required symbol not found in declared paths: '{sym}'")
 
+            if is_user_facing_feature(feat) and not ui_selectors:
+                errors.append(
+                    f"{fid}: user-facing feature requires non-empty 'ui_selectors'"
+                )
+
             for sel in ui_selectors:
                 token = sel[1:] if sel.startswith(("#", ".")) else sel
                 if token not in combined_content:
                     errors.append(
                         f"{fid}: declared ui_selector '{sel}' not found in feature paths/tests"
+                    )
+                if token not in ui_source:
+                    errors.append(
+                        f"{fid}: ui_selector '{sel}' not found in UI source (web/index.html or web/src)"
+                    )
+                if token not in bombadil_source:
+                    errors.append(
+                        f"{fid}: ui_selector '{sel}' not found in Bombadil specs (web/tests/bombadil)"
                     )
 
     unmapped = sorted(collect_repo_code_files() - mapped_files)
@@ -192,6 +240,30 @@ def check_vision_and_backlog(valid_feature_ids: set[str]) -> list[str]:
             errors.append(f"BACKLOG task {tid}: retry_count {retries} exceeds max_critic_retries {max_retries}")
         if not task.get("acceptance_criteria"):
             errors.append(f"BACKLOG task {tid}: requires non-empty acceptance_criteria")
+        files_scope = [str(p) for p in task.get("files_scope", [])]
+        touches_ui = any(
+            p == "web/index.html" or p.startswith("web/src/ui/") for p in files_scope
+        )
+        criteria_text = " ".join(str(c) for c in task.get("acceptance_criteria", []))
+        if touches_ui:
+            visible_ok = any(
+                token in criteria_text
+                for token in ("visible", "Visible", "offsetWidth", "Bombadil")
+            )
+            if not visible_ok:
+                errors.append(
+                    f"BACKLOG task {tid}: UI tasks require vertical-slice acceptance_criteria mentioning visible controls or Bombadil"
+                )
+            keyboard_only = (
+                ("Cmd+" in criteria_text or "keyboard" in criteria_text.lower())
+                and "button" not in criteria_text.lower()
+                and "toolbar" not in criteria_text.lower()
+                and "visible" not in criteria_text.lower()
+            )
+            if keyboard_only:
+                errors.append(
+                    f"BACKLOG task {tid}: keyboard-only UI acceptance_criteria are forbidden; require visible controls"
+                )
 
     return errors
 
@@ -270,14 +342,86 @@ def check_formal_specs() -> tuple[list[str], list[str]]:
     return errors, notes
 
 
+def check_ui_gates() -> list[str]:
+    errors: list[str] = []
+    bombadil_source = collect_bombadil_text()
+    if "offsetWidth" not in bombadil_source:
+        errors.append(
+            "Bombadil specs must assert visible controls with offsetWidth > 0"
+        )
+
+    index_html = ROOT / "web" / "index.html"
+    html = index_html.read_text(encoding="utf-8") if index_html.exists() else ""
+    if 'id="projects-hub"' in html:
+        for token in (
+            "projects-hub",
+            "project-tabs",
+            "btn-open-project",
+            "navigateHubEditor",
+        ):
+            if token not in bombadil_source:
+                errors.append(
+                    f"Multi-view UI requires Bombadil coverage for '{token}'"
+                )
+        smoke = (ROOT / "scripts" / "run_bombadil_smoke.sh").read_text(encoding="utf-8")
+        if "latest-hub.png" not in smoke or "latest-editor.png" not in smoke:
+            errors.append(
+                "scripts/run_bombadil_smoke.sh must capture factory/reports/latest-hub.png and latest-editor.png"
+            )
+    return errors
+
+
+ENTRY_HEADING_RE = re.compile(r"^## Entry (\d+)\b.*$", re.MULTILINE)
+
+
+def extract_entry_headings(text: str) -> list[tuple[int, str]]:
+    headings: list[tuple[int, str]] = []
+    for match in ENTRY_HEADING_RE.finditer(text):
+        headings.append((int(match.group(1)), match.group(0).rstrip()))
+    return headings
+
+
 def check_experiment_log() -> list[str]:
+    errors: list[str] = []
     log_path = ROOT / "docs" / "EXPERIMENT_LOG.md"
     if not log_path.exists():
         return ["Missing docs/EXPERIMENT_LOG.md"]
-    content = log_path.read_text(encoding="utf-8").strip()
-    if "## Entry " not in content:
+    content = log_path.read_text(encoding="utf-8")
+    headings = extract_entry_headings(content)
+    if not headings:
         return ["docs/EXPERIMENT_LOG.md must contain at least one '## Entry ...' section"]
-    return []
+
+    numbers = [num for num, _ in headings]
+    expected = list(range(1, len(numbers) + 1))
+    if numbers != expected:
+        errors.append(
+            "docs/EXPERIMENT_LOG.md entries must be strictly sequential "
+            f"[1, 2, ..., N] with no gaps or duplicates; found {numbers}"
+        )
+
+    rev = subprocess.run(
+        ["git", "rev-parse", "--verify", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if rev.returncode == 0:
+        show = subprocess.run(
+            ["git", "show", "HEAD:docs/EXPERIMENT_LOG.md"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if show.returncode == 0:
+            working_headers = {header for _, header in headings}
+            for _, header in extract_entry_headings(show.stdout):
+                if header not in working_headers:
+                    errors.append(
+                        "docs/EXPERIMENT_LOG.md is append-only: "
+                        f"HEAD header missing from working tree: '{header}'"
+                    )
+
+    return errors
 
 
 def check_toolchains() -> list[str]:
@@ -334,6 +478,10 @@ def write_verification_report(
     artifacts = []
     if (report_dir / "latest-ui.png").exists():
         artifacts.append("- UI Screenshot: `factory/reports/latest-ui.png`")
+    if (report_dir / "latest-hub.png").exists():
+        artifacts.append("- Projects Hub Screenshot: `factory/reports/latest-hub.png`")
+    if (report_dir / "latest-editor.png").exists():
+        artifacts.append("- Multi-Tab Editor Screenshot: `factory/reports/latest-editor.png`")
     if (report_dir / "bombadil-trace.bin").exists():
         artifacts.append("- Bombadil Trace: `factory/reports/bombadil-trace.bin`")
     artifacts_md = "\n".join(artifacts) if artifacts else "- None generated."
@@ -387,6 +535,7 @@ def main() -> int:
     errors.extend(check_boundaries())
     formal_errors, formal_notes = check_formal_specs()
     errors.extend(formal_errors)
+    errors.extend(check_ui_gates())
     errors.extend(check_experiment_log())
 
     if args.check_toolchains or args.run_gates:
@@ -396,6 +545,15 @@ def main() -> int:
     if args.run_gates and not errors:
         gate_errors, gate_results = run_feature_gates(active_features)
         errors.extend(gate_errors)
+        report_dir = ROOT / "factory" / "reports"
+        if not (report_dir / "latest-ui.png").exists():
+            errors.append("Bombadil/Chrome must capture factory/reports/latest-ui.png")
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        if 'id="projects-hub"' in html:
+            if not (report_dir / "latest-hub.png").exists():
+                errors.append("Missing factory/reports/latest-hub.png screenshot")
+            if not (report_dir / "latest-editor.png").exists():
+                errors.append("Missing factory/reports/latest-editor.png screenshot")
         report_path = write_verification_report(gate_results, formal_notes, passed=not errors)
         print(f"[INFO] Verification report written to {report_path.relative_to(ROOT)}")
 

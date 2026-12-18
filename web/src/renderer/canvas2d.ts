@@ -43,8 +43,9 @@ export function renderScene(
       selectedId.client === node.id.client &&
       selectedId.seq === node.id.seq;
 
-    ctx.fillStyle = node.kind === "Ellipse" ? "#3b82f6" : "#10b981";
-    ctx.strokeStyle = isSelected ? "#f3f4f6" : "#2c2c34";
+    ctx.fillStyle =
+      node.kind === "Ellipse" ? "#3b82f6" : node.kind === "Frame" ? "rgba(16, 185, 129, 0.12)" : "#10b981";
+    ctx.strokeStyle = isSelected ? "#f3f4f6" : node.kind === "Frame" ? "#6b7280" : "#2c2c34";
     ctx.lineWidth = (isSelected ? 2.5 : 1.25) / camera.zoom;
 
     if (node.kind === "Ellipse") {

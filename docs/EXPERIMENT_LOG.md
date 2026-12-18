@@ -190,6 +190,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 015 — `T006` (`F2.1` Slice 1): Web REST/WS Sync Client & Server-Backed `SaveStatus`
+- **Status**: Verified & committed (`T006` PASS, attempt 1/3)
+- **Goal**: Connect `CanvasBridge` (`web/src/bridge/engine.ts`) to `collab-server`'s `/api/v1/projects` and `/ws/v1/projects/:id` contracts via `CollabSyncClient` (`web/src/bridge/sync.ts`), wire `?server=&token=` sync bootstrap into `web/src/ui/app.ts`, enforce `Saving -> Saved` strictly on server `ack_hash` match (`SaveError` on disconnect), and prove multi-client convergence + cross-project isolation.
+- **Verification Run**:
+  - `zsh -lc 'make check'` (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+  - `node web/tests/contract/sync_contract.mjs` (bundles `sync_scenarios.ts` against compiled `canvas_wasm`: tests Bearer auth rejection, `/api/v1/projects` CRUD, multi-client `/ws/v1/projects/:id` convergence, `proj-b` isolation, mismatched `ack_hash` prevention of `Saved`, disconnect `SaveError` fallback & reconnect recovery, and `Viewer`/`ClientId` spoofing rejection)
+  - `bash scripts/run_bombadil_smoke.sh` (verifies `activeOptionDirtyMarkerMatchesSaveStatus` alongside all existing UI invariants)
+- **What Verification Caught / Observed**:
+  - `make check` passed on attempt 1 with `0` catches (`[]`). Critic review noted for upcoming `F2.1` server tasks that native browser `WebSocket` cannot send custom `Authorization` headers and `GET /api/v1/projects/:id` currently returns `visible_nodes` rather than op replay history for late joiners.
+- **How We Improved**:
+  - Added project-scoped `SaveStatus` transitions (`markSaving`, `ackSaved`, `markSaveError`) and `applyProjectEnvelopeJson` in `CanvasBridge`, queued/in-flight op tracking with `64 KiB` frame bounds in `CollabSyncClient`, and registered `F2.1` gates in `factory/feature_map.json`.
+
+---
+
 ## Entry 016 — `T007` (`F1.1`): Hierarchical Scene Tree, Fractional Z-Order, & Cycle-Free Reparenting
 - **Status**: Verified & committed (`T007` PASS, attempt 1/3)
 - **Goal**: Add base-62 fractional z-order keys (`FractionalOrder`), hierarchical LWW `parent`/`order` registers on `NodeRecord`, deterministic cycle-breaking `SceneGraph::effective_parent`, DFS pre-order `visible_nodes()`, `Command::ReparentNode` / `OpPayload::ReparentNode`, and `proptest`/DST/TLA+ proofs for concurrent reparenting.
@@ -231,6 +245,178 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
   - Attempt 1 Critic catches: (1) `factory/feature_map.json` regressed `F2.1` by removing `T008` paths, `test_paths`, `test_commands` (`cargo test -p collab-server`, `node web/tests/contract/presence_contract.mjs`), and 6 presence `required_symbols`, causing `make check` to skip `presence_contract.mjs`; (2) `docs/EXPERIMENT_LOG.md` had Entry 015 (`T006`) deleted in the uncommitted working tree diff; (3) `web/src/ui/app.ts` `pointerdown` handler started `bridge.beginTransaction()` without calling `finishDrag()` first, allowing nested `tx_depth` leaks if a `pointerdown` fired while `drag.mode` was `moving` or `resizing`.
 - **How We Improved**:
   - Restored `F2.1` entries in `factory/feature_map.json` and `docs/EXPERIMENT_LOG.md` to `HEAD`, moved `finishDrag()` above `pointerdown` in `web/src/ui/app.ts` and invoked it at `pointerdown` entry, added `web/tests/contract/ui_undo_contract.mjs` (verifying `mountCanvasApp` multi-`pointermove` undo/redo and interleaved `pointerdown` `tx_depth` safety), and added `undoRedoGesture` assertion in `web/tests/bombadil/canvas.spec.ts`.
+
+---
+
+## Entry 019 — Sprint 2 Retrospective: Multi-View Shell Pivot & UI-Gate Hardening
+- **Status**: Verified (`make check` PASS)
+- **Goal**: Close the Sprint 2 human checkpoint by replacing the locked single-page 4-zone restriction with a multi-view app shell, and harden factory UI gates so keyboard-only / engine-only slices cannot pass CI again.
+- **Verification Run**:
+  - `python3 scripts/factory_check.py` (user-facing `ui_selectors`, Bombadil selector coverage, vertical-slice backlog rules)
+  - `make check` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+- **What Verification Caught / Observed**:
+  1. **Missed Undo/Redo buttons (`T009`)**: Undo/redo shipped as `Cmd+Z` only; live UI review found no visible toolbar controls.
+  2. **Single-page multi-project issue (`T004`/`T006`)**: Projects lived in a `<select>` on one workbench page, with no Projects Hub, no open tabs, and no reload persistence.
+  3. **Factory UI-gate gap**: `ui_selectors` were optional, Bombadil did not require `offsetWidth > 0`, and Sprint 2 acceptance criteria allowed engine-only / keyboard-only UI features. `F0.2` is a WASM contract feature, so user-facing detection now keys off `web/src`, `web/index.html`, and Bombadil paths.
+  4. **Experiment log drift**: Restored missing Entry 015 (`T006`) and removed a duplicated Entry 014 from the working tree.
+- **How We Improved**:
+  - Updated `VISION.md` Invariant #4 to a `tokens.css` Projects Hub + Multi-Tab Editor shell.
+  - Hardened `scripts/factory_check.py`, `factory/feature_map.json`, `.agents/roles/architect.md`, `.agents/roles/critic.md`, and Bombadil visible-control assertions.
+  - Planned Sprint 3 (`T010`–`T013`) as vertical UI slices for hub/tabs/persistence, Undo/Redo buttons, Frame + Layers tree, and live collab connect/cursors.
+
+---
+
+## Entry 020 — Experiment Log Sequential & Append-Only Guards
+- **Status**: Verified (`make check` PASS)
+- **Goal**: Stop experiment-log drift by requiring strictly sequential `## Entry N` headings and refusing deletion of any heading already present in `HEAD`.
+- **Verification Run**:
+  - `python3 scripts/factory_check.py` (sequential `[1, 2, ..., N]` plus append-only `HEAD:docs/EXPERIMENT_LOG.md` header check)
+  - Negative probes: renaming Entry 015 to 099 failed sequential check; deleting Entry 018 failed sequential and append-only checks
+- **What Verification Caught / Observed**:
+  - Working tree previously had a duplicated Entry 014 and a missing Entry 015 (`T006`). Restored both before enabling the guard.
+- **How We Improved**:
+  - `scripts/factory_check.py` `check_experiment_log()` now extracts `^## Entry (\d+)\b` headings, rejects gaps/duplicates, and fails if any `HEAD` heading is missing from the working tree.
+
+---
+
+## Entry 021 — `T010` (`F1.3`): Projects Hub, Multi-Tab Editor Shell, and Reload Persistence
+- **Status**: Verified (`T010` PASS, attempt 1/3)
+- **Goal**: Ship a visible Projects Hub with independent `SaveStatus` badges, node counts, Create/Open/Delete, Multi-Tab Editor navigation, and reload persistence via `localStorage`/`IndexedDB`.
+- **Verification Run**:
+  - `zsh -lc 'make check'` (`cargo fmt --check`, `cargo clippy -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+  - `cargo test -p canvas-core` (includes `delete_project_keeps_workspace_non_empty_and_isolated`)
+  - `cargo test -p canvas-wasm` (includes `workspace_export_restore_and_delete_roundtrip`)
+  - `node web/tests/contract/wasm_contract.mjs`, `bash scripts/run_bombadil_smoke.sh` (Hub <-> Editor `navigateHubEditor`, `offsetWidth > 0`, `latest-hub.png` / `latest-editor.png`)
+- **What Verification Caught / Observed**:
+  - `make check` passed on attempt 1 with `0` catches. Hub cards render per-project `SaveStatus` and node counts; last-project delete recreates `proj-1`.
+- **How We Improved**:
+  - Added `delete_project`, `export_workspace_json` / `restore_workspace_json`, `web/src/bridge/persist.ts`, `#projects-hub` / `#project-tabs`, and Bombadil multi-view navigation.
+
+---
+
+## Entry 022 — `T011` (`F2.2`): Visible Undo/Redo Toolbar Buttons
+- **Status**: Verified (`T011` PASS, attempt 1/3)
+- **Goal**: Close the Sprint 2 miss where undo/redo existed only as `Cmd+Z`. Add visible Undo/Redo toolbar buttons that call the same T009 history path.
+- **Verification Run**:
+  - `zsh -lc 'make check'`
+  - `node web/tests/contract/ui_undo_contract.mjs` (Undo/Redo button clicks revert and restore a grouped drag)
+  - `bash scripts/run_bombadil_smoke.sh` (`undoRedoGesture` requires `#btn-undo` / `#btn-redo` `offsetWidth > 0`)
+- **What Verification Caught / Observed**:
+  - `make check` passed on attempt 1. Buttons disable at undo/redo depth 0 and share `applyUndo` / `applyRedo` with keyboard shortcuts.
+- **How We Improved**:
+  - Added `#btn-undo` and `#btn-redo` to the editor toolbar, wired them in `web/src/ui/app.ts` / `web/src/main.ts`, and registered both selectors on `F2.2`.
+
+---
+
+## Entry 023 — `T012` (`F1.1`): Visible + Frame Tool and Indented Layers Tree
+- **Status**: Verified (`T012` PASS, attempt 2/3)
+- **Goal**: Add a visible `+ Frame` toolbar button that creates a Frame, reparents the selected layer into it, and render an indented parent/child Layers tree from `VisibleNode.parent`.
+- **Verification Run**:
+  - `zsh -lc 'make check'`
+  - `bash scripts/run_bombadil_smoke.sh` (`createFrameGesture` requires `#btn-frame` `offsetWidth > 0` and an indented `data-depth > 0` Layers row)
+- **What Verification Caught / Observed**:
+  - Attempt 1 Critic catch: `web/tests/contract/ui_undo_contract.mjs` mock buttons have no `dataset`, so `renderLayers` threw `Cannot set properties of undefined (setting 'depth')`.
+- **How We Improved**:
+  - Guarded `dataset` / `style` writes in `renderLayers`, added `#btn-frame`, Frame stroke rendering, `ReparentNode` of the current selection, and registered `F1.1` UI selectors.
+
+---
+
+## Entry 024 — `T013` (`F2.1`): Visible Collab Connect Controls and Remote Cursor Overlays
+- **Status**: Verified (`T013` PASS, attempt 1/3)
+- **Goal**: Add visible server URL, token, and Connect controls that start `CollabSyncClient` without query params, render remote cursor overlays from `getRemotePresence`, and send local pointer presence.
+- **Verification Run**:
+  - `zsh -lc 'make check'`
+  - `node web/tests/contract/presence_contract.mjs`
+  - `bash scripts/run_bombadil_smoke.sh` (`collabConnectProbe` requires connect controls `offsetWidth > 0` and asserts Connect does not change `SaveStatus`)
+- **What Verification Caught / Observed**:
+  - `make check` passed on attempt 1. `#collab-status` stays separate from `#save-status`; failed or empty Connect leaves `SaveStatus` unchanged.
+- **How We Improved**:
+  - Wired `#collab-server-url`, `#collab-token`, and `#btn-collab-connect` in `web/src/ui/app.ts`, passed remote presence into `renderScene`, and registered the new `F2.1` UI selectors.
+
+---
+
+## Entry 025 — Editor Toolbar Cleanup: Drop In-Project Create, Group Insert/Collab
+- **Status**: Verified (`make check` PASS)
+- **Goal**: Remove the redundant `+ Project` button from the open-project editor and move insert tools plus collab fields into dropdowns so the topbar only keeps project-switch and edit actions.
+- **Verification Run**:
+  - `zsh -lc 'make check'`
+  - `bash scripts/run_bombadil_smoke.sh` (Insert/Collab triggers `offsetWidth > 0`; gestures open menus before clicking `#btn-rect` / `#btn-frame` / connect fields)
+- **What Verification Caught / Observed**:
+  - Attempt 1 factory catch: Bombadil no longer mentioned `#btn-ellipse` or `#collab-status` after those controls moved into closed menus.
+- **How We Improved**:
+  - Hub `Create` remains the project-create path. Editor uses `#btn-insert` and `#btn-collab` menus. Bombadil opens those menus before asserting inner controls.
+
+---
+
+## Entry 026 — Layers Panel: Kind Marks, Names, and Tree Guides
+- **Status**: Verified (`make check` PASS)
+- **Goal**: Replace debug layer labels (`Rectangle #1`, `z1`) with a readable tree: kind mark, name, selected state, child guide, and an empty-state line.
+- **Verification Run**:
+  - `zsh -lc 'make check'`
+  - Live editor at `http://127.0.0.1:5174/?view=editor`: layer row reads `Rectangle`, click selects it, inspector shows bounds
+- **What Verification Caught / Observed**:
+  - `make check` passed on attempt 1. Bombadil still counts `#layers-list li` and `data-depth`.
+- **How We Improved**:
+  - `renderLayers` drops the z-index suffix, labels a lone shape by kind, and draws Rectangle/Ellipse/Frame marks. Empty list shows `No layers`.
+
+---
+
+## Entry 027 — Drop Redundant Project Dropdown
+- **Status**: Verified (`make check` PASS)
+- **Goal**: Stop showing both open-project tabs and a project `<select>`. Tabs switch projects. The Projects button only returns to the Hub.
+- **Verification Run**:
+  - `zsh -lc 'make check'`
+- **What Verification Caught / Observed**:
+  - `#project-select` was a Sprint 1 leftover. Bombadil `cycleProject` and dirty-marker checks still read it.
+- **How We Improved**:
+  - Removed the editor `<select>`. `cycleProject` and `projectView` now use `#project-tabs .project-tab`.
+
+---
+
+## Entry 028 — Editor Shows Only the Active Project
+- **Status**: Verified (`make check` PASS)
+- **Goal**: Stop listing other projects inside an open project. The editor shows the active name and a New action. Switching happens on the Hub.
+- **Verification Run**:
+  - `zsh -lc 'make check'`
+- **What Verification Caught / Observed**:
+  - Open-project tabs still offered Project 2 while Project 1 was open. That is a switcher, not a label.
+- **How We Improved**:
+  - `#project-tabs` renders only the active project. `#btn-new-project` creates and opens that new project alone. Updated `VISION.md` Invariant #4.
+
+---
+
+## Entry 029 — Fresh Screenshots, Reload Proof, and Live Remote Cursor
+- **Status**: Verified (`make check` PASS)
+- **Goal**: Make the inner-loop UI gates fail closed: screenshots must be produced by the current run, closed Insert/Collab contents must measure as visible, reload must restore layers, and a second client cursor must appear.
+- **Verification Run**:
+  - `zsh -lc 'make check'`
+- **What Verification Caught / Observed**:
+  - Screenshot capture used `|| true`, so an old PNG could satisfy the gate.
+  - Browser Connect could not send an Authorization header, and the server had no allowlisted CORS.
+  - Opening a local-only project after Connect called `loadProject`, got 404, and marked an empty project `SaveError`.
+  - The smoke session used client id 10 while the workbench creates ops as client 1, so the server rejected those ops.
+  - After Connect, an empty local project could be `UnsavedChanges` when the server hash differed. The offline empty-project rule still requires `Saved` while collab is offline.
+- **How We Improved**:
+  - `scripts/run_bombadil_smoke.sh` deletes old screenshots, fails if Chrome or the capture fails, and checks the new file mtime.
+  - Bombadil temporarily unhides Insert and Collab menus and requires child `offsetWidth > 0`.
+  - Bombadil reloads after creating a layer and requires the layer to come back.
+  - Smoke starts `collab-server` plus a second presence client. The page connects through the Collab menu, and `#remote-cursors` must show `bob`.
+  - WebSocket auth accepts a query token for browsers. CORS echoes only allowlisted origins. Opening a missing remote project creates it on the server. A create conflict loads the existing remote project. While collab is connected, an empty project may be `UnsavedChanges` or `Saving`.
+
+---
+
+## Entry 030 — Sprint 3 Retrospective
+- **Status**: Verified (`make check` PASS)
+- **Goal**: Close Sprint 3, record what the user rejected, and open a small Sprint 4 from the remaining Phase 2 work.
+- **Verification Run**:
+  - `zsh -lc 'make check'`
+- **What Verification Caught / Observed**:
+  - Sprint 3 shipped the hub, visible tools, and collab controls, but the editor project switcher was rejected. Invariant #4 already says other projects are chosen on the Hub.
+  - Live collab still assumes the workbench client id matches the smoke session. Reconnect does not yet replay missed ops. Snapshots exist as an API and are not yet a compaction path.
+- **How We Improved**:
+  - Reset `tasks_since_retro` to 0.
+  - Sprint 4 is T014 server-derived `ClientId`, T015 reconnect catch-up, and T016 snapshot compaction.
+  - `VISION.md` invariants stay as the user left them.
 
 ---
 
