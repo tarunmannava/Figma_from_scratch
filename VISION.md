@@ -14,8 +14,9 @@
 - **Phase 0 (Done)**: Software factory, `canvas-core`, `canvas-wasm`, `collab-server`, `verify-harness`, 4-zone workbench, Bombadil, pre-push hooks.
 - **Phase 1 (Done)**: Multi-project SQLite + auth/rooms + UI (`F1.3`), scene tree & reparenting (`F1.1`), spatial index & drag/resize (`F1.2`), text, fill/stroke, screen frames (`F3.1`).
 - **Phase 2 (Done)**: Screen composition and fidelity (`F3.1`): frames, type, geometry, stack and row layout, corner radius, stroke width, text weight and alignment. Gradient, icons, and images stay later.
-- **Phase 3 (Active)**: Snapshot compaction, reconnect catch-up, server `ClientId` (`F2.1`), cursors, per-user undo/redo (`F2.2`). Closes with snapshot-aware catch-up (`T027`) so catch-up stays correct after compaction prunes the op log.
+- **Phase 3 (Done)**: Snapshot compaction, reconnect catch-up, server `ClientId` (`F2.1`), cursors, per-user undo/redo (`F2.2`), closed by snapshot-aware catch-up (`T027`).
+- **Verification Debt (Active, Sprint 9)**: Every live check passes for the right reason before Phase 4: live Bombadil assertions, red/green proofs, stale-gesture lint.
 - **Phase 4**: Vector paths, renderer batching & release fuzzing (`F4.1`).
 
 ## Success Gate
-`make check` exits `0` with 0 warnings, 0 unmapped files, and adversarial/replay proofs passing on every change.
+`make check` exits `0` with 0 warnings, 0 unmapped files, and adversarial/replay proofs passing on every change; every `done` task has a red/green proof record, verified by a Critic other than its Executor; escaped defects (`escaped_from`) trend down.
