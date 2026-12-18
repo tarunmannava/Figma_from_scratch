@@ -620,6 +620,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 043 — Wrapped Text Drives Node Height (T026, outer loop)
+- **Status**: Verified. `make check` passed.
+- **Goal**: Stop wrapped text overlapping the next stacked sibling.
+- **Verification Run**:
+  - `make check`; `cargo test -p canvas-core wrapped_text`; `node web/tests/contract/presence_contract.mjs`.
+- **What Verification Caught / Observed**:
+  - Stack layout advanced by the stored box height while the renderer wrapped text taller than the box. Canvas font metrics vary by platform, so the deterministic core cannot measure real glyphs.
+  - Clippy rejected a negated float comparison and a lossy `usize`→`f64` cast in the new core code; both were fixed structurally.
+- **How We Improved**:
+  - One deterministic measurement model (identical char-width classes + greedy wrap in `scene.rs` and `canvas2d.ts`): core grows stacked/rowed Text bounds to `lines × fontSize × 1.2` before placing siblings, and the renderer breaks lines with the same model, so reserved height always matches drawn text.
+  - Outer loop continues: next is `T028`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 8 — Close the Catch-Up Seam, Text & Zoom Fidelity",
   "max_critic_retries": 3,
-  "tasks_since_retro": 1,
+  "tasks_since_retro": 2,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -29,7 +29,7 @@
       "id": "T026",
       "feature_id": "F3.1",
       "title": "Wrapped text drives node height in stack/row layout",
-      "status": "todo",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
         "crates/canvas-core/src/scene.rs",

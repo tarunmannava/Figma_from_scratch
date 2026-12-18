@@ -694,6 +694,78 @@ impl SceneGraph {
     }
 }
 
+/// Deterministic estimated glyph width in em units for one character.
+/// Mirrors `estimateTextWidth` in `web/src/renderer/canvas2d.ts` exactly, so
+/// core layout and the renderer always agree on line breaks (canvas font
+/// metrics vary by platform and cannot be used by the deterministic core).
+fn char_width_em(ch: char) -> f64 {
+    match ch {
+        ' ' | '.' | ',' | ':' | ';' | '!' | '|' | '\'' | 'i' | 'l' | 'j' | 'I' => 0.30,
+        'f' | 'r' | 't' | '(' | ')' | '[' | ']' | '-' => 0.40,
+        'm' | 'w' | 'M' | 'W' | '%' | '@' => 0.88,
+        'A'..='Z' => 0.66,
+        '0'..='9' => 0.56,
+        _ => 0.52,
+    }
+}
+
+/// Estimated rendered width of `text` at `font_size`/`font_weight`, in world
+/// units. Mirrors the TypeScript renderer implementation.
+#[must_use]
+pub fn estimated_text_width(text: &str, font_size: f64, font_weight: u16) -> f64 {
+    let weight_factor = if font_weight >= 700 {
+        1.05
+    } else if font_weight >= 600 {
+        1.02
+    } else {
+        1.0
+    };
+    let ems: f64 = text.chars().map(char_width_em).sum();
+    ems * font_size.max(1.0) * weight_factor
+}
+
+/// Number of lines `text` wraps to inside `max_width`, using the renderer's
+/// greedy word wrap with estimated widths.
+#[must_use]
+pub fn wrapped_text_line_count(
+    text: &str,
+    font_size: f64,
+    font_weight: u16,
+    max_width: f64,
+) -> usize {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() || max_width <= 0.0 {
+        return 1;
+    }
+    let mut lines = 1usize;
+    let mut line = String::new();
+    for word in words {
+        let candidate = if line.is_empty() {
+            word.to_string()
+        } else {
+            format!("{line} {word}")
+        };
+        if line.is_empty() || estimated_text_width(&candidate, font_size, font_weight) <= max_width
+        {
+            line = candidate;
+        } else {
+            lines += 1;
+            line = word.to_string();
+        }
+    }
+    lines
+}
+
+/// Height needed to render `text` wrapped at `font_size` inside `max_width`:
+/// one line height (`font_size * 1.2`, matching the renderer) per line.
+#[must_use]
+pub fn wrapped_text_height(text: &str, font_size: f64, font_weight: u16, max_width: f64) -> f64 {
+    let font = if font_size > 0.0 { font_size } else { 16.0 };
+    let lines = u32::try_from(wrapped_text_line_count(text, font, font_weight, max_width))
+        .unwrap_or(u32::MAX);
+    f64::from(lines) * font * 1.2
+}
+
 fn apply_stack_layout(nodes: &mut [VisibleNode]) {
     let frame_ids: Vec<NodeId> = nodes
         .iter()
@@ -714,6 +786,24 @@ fn apply_stack_layout(nodes: &mut [VisibleNode]) {
             .collect();
         let pad = frame.padding.max(0.0);
         let gap = frame.gap.max(0.0);
+        // Wrapped text grows its box before siblings are placed, so the
+        // rendered lines never overlap the next child (T026).
+        for child_id in &child_ids {
+            let Some(child) = nodes.iter_mut().find(|node| node.id == *child_id) else {
+                continue;
+            };
+            if child.kind == NodeKind::Text {
+                let needed = wrapped_text_height(
+                    &child.text,
+                    child.font_size,
+                    child.font_weight,
+                    child.bounds.width,
+                );
+                if needed > child.bounds.height {
+                    child.bounds.height = needed;
+                }
+            }
+        }
         let mut cursor_x = frame.bounds.x + pad;
         let mut cursor_y = frame.bounds.y + pad;
         for child_id in child_ids {
@@ -828,6 +918,91 @@ mod tests {
         assert!(FractionalOrder::parse("abc0").is_none());
         assert!(FractionalOrder::parse("").is_none());
         assert!(FractionalOrder::between(Some(&z_pos), Some(&z_neg)).is_none());
+    }
+
+    #[test]
+    fn wrapped_text_grows_stack_height_without_overlapping_sibling() {
+        let frame_id = NodeId {
+            client: ClientId(1),
+            seq: 1,
+        };
+        let text_id = NodeId {
+            client: ClientId(1),
+            seq: 2,
+        };
+        let sibling_id = NodeId {
+            client: ClientId(1),
+            seq: 3,
+        };
+        let node = |id: NodeId,
+                    kind: NodeKind,
+                    parent: Option<NodeId>,
+                    x: f64,
+                    y: f64,
+                    width: f64,
+                    height: f64|
+         -> VisibleNode {
+            VisibleNode {
+                id,
+                kind,
+                bounds: Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+                z_index: 1,
+                parent,
+                order: FractionalOrder::default_root(),
+                fill: String::new(),
+                stroke: String::new(),
+                text: String::new(),
+                name: String::new(),
+                font_size: 16.0,
+                layout: LayoutMode::None,
+                padding: 16.0,
+                gap: 8.0,
+                radius: 0.0,
+                stroke_width: 1.0,
+                font_weight: 500,
+                align: TextAlign::Left,
+            }
+        };
+
+        let mut frame = node(frame_id, NodeKind::Frame, None, 0.0, 0.0, 400.0, 400.0);
+        frame.layout = LayoutMode::Stack;
+        let mut text = node(
+            text_id,
+            NodeKind::Text,
+            Some(frame_id),
+            16.0,
+            16.0,
+            100.0,
+            20.0,
+        );
+        text.text = "alpha beta gamma delta epsilon".to_string();
+        let sibling = node(
+            sibling_id,
+            NodeKind::Rectangle,
+            Some(frame_id),
+            16.0,
+            44.0,
+            100.0,
+            30.0,
+        );
+
+        // The shared measurement model wraps this copy to exactly 3 lines.
+        assert_eq!(wrapped_text_line_count(&text.text, 16.0, 500, 100.0), 3);
+
+        let mut nodes = vec![frame, text, sibling];
+        apply_stack_layout(&mut nodes);
+        let text_node = nodes.iter().find(|n| n.id == text_id);
+        let sibling_node = nodes.iter().find(|n| n.id == sibling_id);
+        assert!(matches!(text_node, Some(n) if n.bounds.height >= 57.0));
+        assert!(matches!(sibling_node, Some(n) if n.bounds.y >= 73.0));
+        if let (Some(t), Some(s)) = (text_node, sibling_node) {
+            assert!(s.bounds.y >= t.bounds.y + t.bounds.height);
+        }
     }
 
     #[test]

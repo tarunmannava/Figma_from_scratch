@@ -83,7 +83,7 @@ export function renderScene(
       // so the laid-out text tracks its box at every camera zoom.
       const textX = node.align === "Center" ? x + w / 2 : x;
       const lineHeight = fontSize * 1.2;
-      const lines = wrapText(ctx, node.text || "Text", w);
+      const lines = wrapText(node.text || "Text", w, fontSize, weight);
       for (const [index, line] of lines.entries()) {
         ctx.fillText(line, textX, y + index * lineHeight);
       }
@@ -137,10 +137,43 @@ export function renderScene(
   ctx.restore();
 }
 
+// Deterministic estimated glyph widths in em units. Mirrors
+// `char_width_em`/`estimated_text_width` in `crates/canvas-core/src/scene.rs`
+// exactly, so renderer line breaks always match the heights core layout
+// reserves (canvas font metrics vary by platform).
+function charWidthEm(ch: string): number {
+  if (" .,:;!|'iljI".includes(ch)) {
+    return 0.3;
+  }
+  if ("frt()[]-".includes(ch)) {
+    return 0.4;
+  }
+  if ("mwMW%@".includes(ch)) {
+    return 0.88;
+  }
+  if (ch >= "A" && ch <= "Z") {
+    return 0.66;
+  }
+  if (ch >= "0" && ch <= "9") {
+    return 0.56;
+  }
+  return 0.52;
+}
+
+function estimateTextWidth(text: string, fontSize: number, fontWeight: number): number {
+  const weightFactor = fontWeight >= 700 ? 1.05 : fontWeight >= 600 ? 1.02 : 1;
+  let ems = 0;
+  for (const ch of text) {
+    ems += charWidthEm(ch);
+  }
+  return ems * Math.max(1, fontSize) * weightFactor;
+}
+
 function wrapText(
-  ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
+  fontSize: number,
+  fontWeight: number,
 ): string[] {
   const words = text.split(/\s+/).filter((word) => word.length > 0);
   if (words.length === 0) {
@@ -153,7 +186,7 @@ function wrapText(
   let line = "";
   for (const word of words) {
     const candidate = line.length > 0 ? `${line} ${word}` : word;
-    if (line.length === 0 || ctx.measureText(candidate).width <= maxWidth) {
+    if (line.length === 0 || estimateTextWidth(candidate, fontSize, fontWeight) <= maxWidth) {
       line = candidate;
     } else {
       lines.push(line);
