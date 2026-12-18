@@ -5,7 +5,9 @@
 
 export type NodeKind = "Rectangle" | "Ellipse" | "Frame" | "Text";
 
-export type LayoutMode = "None" | "Stack";
+export type LayoutMode = "None" | "Stack" | "Row";
+
+export type TextAlign = "Left" | "Center";
 
 export type SaveStatus = "Saved" | "UnsavedChanges" | "Saving" | "SaveError";
 
@@ -44,6 +46,10 @@ export interface VisibleNode {
   layout: LayoutMode;
   padding: number;
   gap: number;
+  radius: number;
+  stroke_width: number;
+  font_weight: number;
+  align: TextAlign;
 }
 
 export interface Camera {
@@ -131,6 +137,15 @@ export type Command =
         padding: number;
         gap: number;
       };
+    }
+  | {
+      SetChrome: {
+        id: NodeId;
+        radius: number;
+        stroke_width: number;
+        font_weight: number;
+        align: TextAlign;
+      };
     };
 
 export interface OpId {
@@ -213,6 +228,15 @@ export type OpPayload =
         mode: LayoutMode;
         padding: number;
         gap: number;
+      };
+    }
+  | {
+      SetChrome: {
+        id: NodeId;
+        radius: number;
+        stroke_width: number;
+        font_weight: number;
+        align: TextAlign;
       };
     };
 

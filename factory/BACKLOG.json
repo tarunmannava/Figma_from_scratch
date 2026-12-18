@@ -1,10 +1,28 @@
 {
   "version": 1,
-  "active_sprint": "Sprint 5 — Screen Composition",
+  "active_sprint": "Sprint 6 — Screen Fidelity: Radius, Row, Weight, Alignment",
   "max_critic_retries": 3,
   "tasks_since_retro": 8,
   "retro_every_n_tasks": 5,
   "tasks": [
+    {
+      "id": "T025",
+      "feature_id": "F3.1",
+      "title": "Radius, stroke width, text weight, alignment, and horizontal row",
+      "status": "done",
+      "retry_count": 0,
+      "files_scope": [
+        "crates/canvas-core/src/scene.rs",
+        "crates/canvas-core/src/ops.rs",
+        "web/src/renderer/canvas2d.ts",
+        "web/src/ui/app.ts"
+      ],
+      "acceptance_criteria": [
+        "Selecting a node shows visible Radius, Weight, Align, and Row controls with offsetWidth > 0",
+        "A frame Row lays children side by side, and a rectangle can use a corner radius",
+        "Bombadil composeScreenGesture sees the visible Row, Radius, Weight, and Align controls"
+      ]
+    },
     {
       "id": "T020",
       "feature_id": "F3.1",
@@ -97,7 +115,7 @@
     }
   ],
   "next_sprint": {
-    "name": "Sprint 6 — Client Identity, Reconnect Catch-Up & Snapshot Compaction",
+    "name": "Sprint 7 — Client Identity, Reconnect Catch-Up & Snapshot Compaction",
     "tasks": [
       {
         "id": "T017",

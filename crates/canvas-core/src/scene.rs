@@ -248,6 +248,8 @@ pub enum LayoutMode {
     None,
     /// Children stack vertically with padding and gap.
     Stack,
+    /// Children sit in a horizontal row with padding and gap.
+    Row,
 }
 
 impl LayoutMode {
@@ -257,6 +259,28 @@ impl LayoutMode {
         match self {
             Self::None => 0,
             Self::Stack => 1,
+            Self::Row => 2,
+        }
+    }
+}
+
+/// Horizontal text alignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+pub enum TextAlign {
+    /// Draw from the left edge.
+    #[default]
+    Left,
+    /// Draw from the horizontal center.
+    Center,
+}
+
+impl TextAlign {
+    /// Stable hash byte.
+    #[must_use]
+    pub const fn hash_byte(self) -> u8 {
+        match self {
+            Self::Left => 0,
+            Self::Center => 1,
         }
     }
 }
@@ -320,6 +344,26 @@ pub struct NodeRecord {
     /// Gap between stacked children.
     #[serde(default = "lww_gap")]
     pub gap: Lww<f64>,
+    /// Corner radius in world pixels.
+    #[serde(default)]
+    pub radius: Lww<f64>,
+    /// Stroke width in world pixels.
+    #[serde(default = "lww_stroke_width")]
+    pub stroke_width: Lww<f64>,
+    /// Text weight: 400, 500, 600, or 700.
+    #[serde(default = "lww_font_weight")]
+    pub font_weight: Lww<u16>,
+    /// Text alignment.
+    #[serde(default)]
+    pub align: Lww<TextAlign>,
+}
+
+fn lww_stroke_width() -> Lww<f64> {
+    Lww::new(1.0)
+}
+
+fn lww_font_weight() -> Lww<u16> {
+    Lww::new(500)
 }
 
 fn lww_font_size() -> Lww<f64> {
@@ -356,6 +400,10 @@ impl NodeRecord {
             layout: Lww::new(LayoutMode::None),
             padding: Lww::new(default_padding()),
             gap: Lww::new(default_gap()),
+            radius: Lww::new(0.0),
+            stroke_width: Lww::new(1.0),
+            font_weight: Lww::new(500),
+            align: Lww::new(TextAlign::Left),
         }
     }
 
@@ -420,6 +468,26 @@ pub struct VisibleNode {
     /// Gap between stacked children.
     #[serde(default = "default_gap")]
     pub gap: f64,
+    /// Corner radius in world pixels.
+    #[serde(default)]
+    pub radius: f64,
+    /// Stroke width in world pixels.
+    #[serde(default = "default_stroke_width")]
+    pub stroke_width: f64,
+    /// Text weight.
+    #[serde(default = "default_font_weight")]
+    pub font_weight: u16,
+    /// Text alignment.
+    #[serde(default)]
+    pub align: TextAlign,
+}
+
+fn default_stroke_width() -> f64 {
+    1.0
+}
+
+fn default_font_weight() -> u16 {
+    500
 }
 
 /// Ordered scene graph backed by [`BTreeMap`] for deterministic iteration.
@@ -552,6 +620,10 @@ impl SceneGraph {
                         layout: n.layout.value,
                         padding: n.padding.value,
                         gap: n.gap.value,
+                        radius: n.radius.value,
+                        stroke_width: n.stroke_width.value,
+                        font_weight: n.font_weight.value,
+                        align: n.align.value,
                     })
                 } else {
                     None
@@ -586,6 +658,10 @@ impl SceneGraph {
                 layout: n.layout.value,
                 padding: n.padding.value,
                 gap: n.gap.value,
+                radius: n.radius.value,
+                stroke_width: n.stroke_width.value,
+                font_weight: n.font_weight.value,
+                align: n.align.value,
             });
         }
 
@@ -621,7 +697,10 @@ impl SceneGraph {
 fn apply_stack_layout(nodes: &mut [VisibleNode]) {
     let frame_ids: Vec<NodeId> = nodes
         .iter()
-        .filter(|node| node.kind == NodeKind::Frame && node.layout == LayoutMode::Stack)
+        .filter(|node| {
+            node.kind == NodeKind::Frame
+                && (node.layout == LayoutMode::Stack || node.layout == LayoutMode::Row)
+        })
         .map(|node| node.id)
         .collect();
     for frame_id in frame_ids {
@@ -633,17 +712,29 @@ fn apply_stack_layout(nodes: &mut [VisibleNode]) {
             .filter(|node| node.parent == Some(frame_id))
             .map(|node| node.id)
             .collect();
-        let mut cursor_y = frame.bounds.y + frame.padding.max(0.0);
-        let child_x = frame.bounds.x + frame.padding.max(0.0);
+        let pad = frame.padding.max(0.0);
         let gap = frame.gap.max(0.0);
+        let mut cursor_x = frame.bounds.x + pad;
+        let mut cursor_y = frame.bounds.y + pad;
         for child_id in child_ids {
             let Some(child) = nodes.iter().find(|node| node.id == child_id) else {
                 continue;
             };
-            let dx = child_x - child.bounds.x;
-            let dy = cursor_y - child.bounds.y;
+            let (dx, dy) = if frame.layout == LayoutMode::Row {
+                (
+                    cursor_x - child.bounds.x,
+                    frame.bounds.y + pad - child.bounds.y,
+                )
+            } else {
+                (
+                    frame.bounds.x + pad - child.bounds.x,
+                    cursor_y - child.bounds.y,
+                )
+            };
+            let width = child.bounds.width;
             let height = child.bounds.height;
             translate_subtree(nodes, child_id, dx, dy);
+            cursor_x += width + gap;
             cursor_y += height + gap;
         }
     }

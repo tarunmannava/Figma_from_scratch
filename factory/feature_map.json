@@ -469,7 +469,11 @@
         "#inspector-font",
         "#inspector-stack",
         "#inspector-padding",
-        "#inspector-gap"
+        "#inspector-gap",
+        "#inspector-row",
+        "#inspector-radius",
+        "#inspector-align",
+        "#inspector-weight"
       ],
       "required_symbols": [
         "SetFill",
@@ -477,6 +481,8 @@
         "SetText",
         "SetFontSize",
         "SetLayout",
+        "SetChrome",
+        "LayoutMode::Row",
         "NodeKind::Text",
         "btn-text",
         "inspector-fill",

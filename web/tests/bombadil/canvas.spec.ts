@@ -424,6 +424,23 @@ const composeScreenGesture = registerCustomAction("composeScreenGesture", async 
   if (!(stack instanceof HTMLElement) || stack.offsetWidth <= 0) {
     throw new Error("Stack control must be visible");
   }
+  const row = document.getElementById("inspector-row");
+  const radius = document.getElementById("inspector-radius");
+  const align = document.getElementById("inspector-align");
+  const weight = document.getElementById("inspector-weight");
+  if (!(row instanceof HTMLElement) || row.offsetWidth <= 0) {
+    throw new Error("Row control must be visible");
+  }
+  if (!(radius instanceof HTMLElement) || radius.offsetWidth <= 0) {
+    throw new Error("Radius control must be visible");
+  }
+  if (!(align instanceof HTMLElement) || align.offsetWidth <= 0) {
+    throw new Error("Align control must be visible");
+  }
+  if (!(weight instanceof HTMLElement) || weight.offsetWidth <= 0) {
+    throw new Error("Weight control must be visible");
+  }
+  row.click();
   if (!(padding instanceof HTMLElement) || padding.offsetWidth <= 0) {
     throw new Error("Padding control must be visible");
   }

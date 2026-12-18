@@ -437,6 +437,25 @@ fn restore_node_styles(
                 },
                 gap: if node.gap.is_finite() { node.gap } else { 8.0 },
             },
+            OpPayload::SetChrome {
+                id: node.id,
+                radius: if node.radius.is_finite() {
+                    node.radius
+                } else {
+                    0.0
+                },
+                stroke_width: if node.stroke_width.is_finite() {
+                    node.stroke_width
+                } else {
+                    1.0
+                },
+                font_weight: if matches!(node.font_weight, 400 | 500 | 600 | 700) {
+                    node.font_weight
+                } else {
+                    500
+                },
+                align: node.align,
+            },
         ] {
             let op = Op {
                 id: OpId {

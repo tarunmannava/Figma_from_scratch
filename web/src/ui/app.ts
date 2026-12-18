@@ -1155,7 +1155,79 @@ function renderInspector(
     onEdit({ SetStroke: { id: target.id, stroke: strokeInput.value } });
   });
 
-  container.append(kindBadge, grid, nameLabel, nameInput, fillLabel, fillInput, strokeLabel, strokeInput);
+  const radiusLabel = document.createElement("span");
+  radiusLabel.className = "inspector-label";
+  radiusLabel.textContent = "Radius";
+  const radiusInput = document.createElement("input");
+  radiusInput.id = "inspector-radius";
+  radiusInput.className = "inspector-input";
+  radiusInput.type = "number";
+  radiusInput.value = String(Math.round(target.radius || 0));
+  const strokeWidthLabel = document.createElement("span");
+  strokeWidthLabel.className = "inspector-label";
+  strokeWidthLabel.textContent = "Stroke width";
+  const strokeWidthInput = document.createElement("input");
+  strokeWidthInput.id = "inspector-stroke-width";
+  strokeWidthInput.className = "inspector-input";
+  strokeWidthInput.type = "number";
+  strokeWidthInput.value = String(Math.round(target.stroke_width || 1));
+  const weightLabel = document.createElement("span");
+  weightLabel.className = "inspector-label";
+  weightLabel.textContent = "Weight";
+  const weightInput = document.createElement("input");
+  weightInput.id = "inspector-weight";
+  weightInput.className = "inspector-input";
+  weightInput.type = "number";
+  weightInput.value = String(target.font_weight || 500);
+  const alignBtn = document.createElement("button");
+  alignBtn.id = "inspector-align";
+  alignBtn.className = "tool-btn";
+  alignBtn.type = "button";
+  alignBtn.textContent = target.align === "Center" ? "Align center" : "Align left";
+  const commitChrome = (align = target.align || "Left"): void => {
+    const radius = Number(radiusInput.value);
+    const strokeWidth = Number(strokeWidthInput.value);
+    const weight = Number(weightInput.value);
+    if (!Number.isFinite(radius) || !Number.isFinite(strokeWidth) || !Number.isFinite(weight)) {
+      return;
+    }
+    const snapped = [400, 500, 600, 700].reduce((best, next) =>
+      Math.abs(next - weight) < Math.abs(best - weight) ? next : best,
+    );
+    onEdit({
+      SetChrome: {
+        id: target.id,
+        radius: Math.min(200, Math.max(0, radius)),
+        stroke_width: Math.min(24, Math.max(0, strokeWidth)),
+        font_weight: snapped,
+        align,
+      },
+    });
+  };
+  radiusInput.addEventListener("change", () => commitChrome());
+  strokeWidthInput.addEventListener("change", () => commitChrome());
+  weightInput.addEventListener("change", () => commitChrome());
+  alignBtn.addEventListener("click", () => {
+    commitChrome(target.align === "Center" ? "Left" : "Center");
+  });
+
+  container.append(
+    kindBadge,
+    grid,
+    nameLabel,
+    nameInput,
+    fillLabel,
+    fillInput,
+    strokeLabel,
+    strokeInput,
+    radiusLabel,
+    radiusInput,
+    strokeWidthLabel,
+    strokeWidthInput,
+    weightLabel,
+    weightInput,
+    alignBtn,
+  );
 
   if (target.kind === "Text") {
     const textLabel = document.createElement("span");
@@ -1193,15 +1265,26 @@ function renderInspector(
     stackBtn.className = "tool-btn";
     stackBtn.type = "button";
     stackBtn.textContent = target.layout === "Stack" ? "Stack on" : "Stack";
-    stackBtn.addEventListener("click", () => {
+    const rowBtn = document.createElement("button");
+    rowBtn.id = "inspector-row";
+    rowBtn.className = "tool-btn";
+    rowBtn.type = "button";
+    rowBtn.textContent = target.layout === "Row" ? "Row on" : "Row";
+    const setLayout = (mode: "None" | "Stack" | "Row"): void => {
       onEdit({
         SetLayout: {
           id: target.id,
-          mode: target.layout === "Stack" ? "None" : "Stack",
-          padding: target.padding || 16,
-          gap: target.gap || 8,
+          mode,
+          padding: Number.isFinite(target.padding) ? target.padding : 16,
+          gap: Number.isFinite(target.gap) ? target.gap : 8,
         },
       });
+    };
+    stackBtn.addEventListener("click", () => {
+      setLayout(target.layout === "Stack" ? "None" : "Stack");
+    });
+    rowBtn.addEventListener("click", () => {
+      setLayout(target.layout === "Row" ? "None" : "Row");
     });
     const padLabel = document.createElement("span");
     padLabel.className = "inspector-label";
@@ -1210,7 +1293,7 @@ function renderInspector(
     padInput.id = "inspector-padding";
     padInput.className = "inspector-input";
     padInput.type = "number";
-    padInput.value = String(Math.round(target.padding || 16));
+    padInput.value = String(Math.round(Number.isFinite(target.padding) ? target.padding : 16));
     const gapLabel = document.createElement("span");
     gapLabel.className = "inspector-label";
     gapLabel.textContent = "Gap";
@@ -1218,7 +1301,7 @@ function renderInspector(
     gapInput.id = "inspector-gap";
     gapInput.className = "inspector-input";
     gapInput.type = "number";
-    gapInput.value = String(Math.round(target.gap || 8));
+    gapInput.value = String(Math.round(Number.isFinite(target.gap) ? target.gap : 8));
     const commitLayout = (): void => {
       const padding = Number(padInput.value);
       const gap = Number(gapInput.value);
@@ -1228,7 +1311,7 @@ function renderInspector(
       onEdit({
         SetLayout: {
           id: target.id,
-          mode: target.layout === "Stack" ? "Stack" : "None",
+          mode: target.layout === "None" ? "None" : target.layout,
           padding: Math.min(256, Math.max(0, padding)),
           gap: Math.min(256, Math.max(0, gap)),
         },
@@ -1236,7 +1319,7 @@ function renderInspector(
     };
     padInput.addEventListener("change", commitLayout);
     gapInput.addEventListener("change", commitLayout);
-    container.append(stackBtn, padLabel, padInput, gapLabel, gapInput);
+    container.append(stackBtn, rowBtn, padLabel, padInput, gapLabel, gapInput);
   }
 }
 

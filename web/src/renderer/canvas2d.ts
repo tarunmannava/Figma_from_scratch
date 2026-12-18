@@ -61,7 +61,7 @@ export function renderScene(
 
     ctx.fillStyle = fill;
     ctx.strokeStyle = isSelected ? "#f3f4f6" : stroke;
-    ctx.lineWidth = (isSelected ? 2.5 : 1.25) / camera.zoom;
+    ctx.lineWidth = Math.max(0, node.stroke_width || 1);
 
     if (node.kind === "Ellipse") {
       ctx.beginPath();
@@ -70,12 +70,22 @@ export function renderScene(
       ctx.stroke();
     } else if (node.kind === "Text") {
       const fontSize = node.font_size > 0 ? node.font_size : 16;
-      ctx.font = `500 ${fontSize}px sans-serif`;
+      const weight = node.font_weight || 500;
+      ctx.font = `${weight} ${fontSize}px sans-serif`;
       ctx.fillStyle = fill;
-      ctx.fillText(node.text || "Text", x, y + fontSize);
-    } else {
+      ctx.textAlign = node.align === "Center" ? "center" : "left";
+      ctx.textBaseline = "top";
+      const textX = node.align === "Center" ? x + w / 2 : x;
+      ctx.fillText(node.text || "Text", textX, y);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+    } else if ((node.radius || 0) <= 0) {
       ctx.fillRect(x, y, w, h);
       ctx.strokeRect(x, y, w, h);
+    } else {
+      traceRoundRect(ctx, x, y, w, h, node.radius);
+      ctx.fill();
+      ctx.stroke();
     }
 
     if (node.kind === "Frame") {
@@ -113,6 +123,24 @@ export function renderScene(
   drawRemotePresence(ctx, camera, nodes, remoteCursors);
 
   ctx.restore();
+}
+
+function traceRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): void {
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }
 
 function ancestorClip(

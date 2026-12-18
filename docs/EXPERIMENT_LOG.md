@@ -491,6 +491,28 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 035 — Screen Fidelity After the Northstar Login Reference
+- **Status**: Verified. `make check` passed. The reference login still needs a gradient, icons, and an image.
+- **Goal**: Record why the login reference cannot be drawn yet, and add the controls that make a two-column rounded screen possible.
+- **What Pivoted**:
+  - Next work is screen fidelity: corner radius, stroke width, text weight, text alignment, and a horizontal Row.
+  - Gradient fills, icons, and images stay later.
+- **Why It Pivoted**:
+  - The Northstar login is two columns, rounded fields and a button, mixed type weights, and centered button text.
+  - Stack, one font size, and sharp rectangles cannot make that screen.
+- **Verification Run**:
+  - `make check`
+  - Manual editor check on `http://127.0.0.1:5174/?view=editor`, Project 7.
+- **What Verification Caught / Observed**:
+  - Contract mocks have no `arcTo`, so a zero radius still draws with `fillRect` and `strokeRect`.
+  - Clicking Row treated padding `0` as missing and wrote padding `16` and gap `8`.
+  - Project 7 is a split login: purple left panel, light right form, rounded fields, centered `Sign in` at weight 700, and Screen `Row on`.
+- **How We Improved**:
+  - Visible Radius, Weight, Align, and Row controls. Row keeps a zero padding. Invariants stay unchanged.
+  - Server ClientId, reconnect, and snapshot stay in Sprint 7.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

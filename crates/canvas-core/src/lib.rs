@@ -15,7 +15,7 @@ pub use geometry::{Camera, Rect, Vec2};
 pub use ids::{ClientId, LamportClock, NodeId, OpId, ProjectId};
 pub use ops::{Command, CoreError, Document, Op, OpPayload};
 pub use project::{ProjectEntry, ProjectEnvelope, ProjectSummary, SaveStatus, WorkspaceStore};
-pub use scene::{LayoutMode, NodeKind, NodeRecord, SceneGraph, VisibleNode};
+pub use scene::{LayoutMode, NodeKind, NodeRecord, SceneGraph, TextAlign, VisibleNode};
 
 #[cfg(test)]
 mod tests {
@@ -163,11 +163,127 @@ mod tests {
             return;
         };
         assert_eq!(text.font_size, 28.0);
+        assert_eq!(LayoutMode::Row.hash_byte(), 2);
         assert_eq!(text.bounds.x, 24.0);
         assert_eq!(text.bounds.y, 24.0);
 
         let mut replica = Document::new(ClientId(2));
         for op in [&frame_op, &text_op, &reparent_op, &font_op, &layout_op] {
+            assert!(replica.apply_op(op).is_ok());
+        }
+        assert_eq!(doc.state_hash(), replica.state_hash());
+        assert_eq!(doc.scene.visible_nodes(), replica.scene.visible_nodes());
+    }
+
+    fn push_op(doc: &mut Document, ops: &mut Vec<Op>, command: &Command) -> bool {
+        let Ok(op) = doc.dispatch(command) else {
+            return false;
+        };
+        ops.push(op);
+        true
+    }
+
+    fn node(seq: u64) -> NodeId {
+        NodeId {
+            client: ClientId(1),
+            seq,
+        }
+    }
+
+    #[test]
+    fn row_layout_and_chrome_are_deterministic() {
+        let mut doc = Document::new(ClientId(1));
+        let mut ops = Vec::new();
+        let created = push_op(
+            &mut doc,
+            &mut ops,
+            &Command::CreateNode {
+                kind: NodeKind::Frame,
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 200.0,
+                z_index: 1,
+            },
+        ) && push_op(
+            &mut doc,
+            &mut ops,
+            &Command::CreateNode {
+                kind: NodeKind::Rectangle,
+                x: 10.0,
+                y: 10.0,
+                width: 80.0,
+                height: 40.0,
+                z_index: 2,
+            },
+        ) && push_op(
+            &mut doc,
+            &mut ops,
+            &Command::CreateNode {
+                kind: NodeKind::Rectangle,
+                x: 20.0,
+                y: 20.0,
+                width: 60.0,
+                height: 40.0,
+                z_index: 3,
+            },
+        ) && push_op(
+            &mut doc,
+            &mut ops,
+            &Command::ReparentNode {
+                id: node(2),
+                parent: Some(node(1)),
+                order: crate::scene::FractionalOrder::from_z_index(2),
+            },
+        ) && push_op(
+            &mut doc,
+            &mut ops,
+            &Command::ReparentNode {
+                id: node(3),
+                parent: Some(node(1)),
+                order: crate::scene::FractionalOrder::from_z_index(3),
+            },
+        ) && push_op(
+            &mut doc,
+            &mut ops,
+            &Command::SetChrome {
+                id: node(2),
+                radius: 12.0,
+                stroke_width: 2.0,
+                font_weight: 700,
+                align: TextAlign::Center,
+            },
+        ) && push_op(
+            &mut doc,
+            &mut ops,
+            &Command::SetLayout {
+                id: node(1),
+                mode: LayoutMode::Row,
+                padding: 16.0,
+                gap: 8.0,
+            },
+        );
+        if !created {
+            return;
+        }
+        let visible = doc.scene.visible_nodes();
+        let Some(left) = visible.iter().find(|item| item.id == node(2)) else {
+            return;
+        };
+        let Some(right) = visible.iter().find(|item| item.id == node(3)) else {
+            return;
+        };
+        assert_eq!(
+            (left.radius, left.stroke_width, left.font_weight),
+            (12.0, 2.0, 700)
+        );
+        assert_eq!(left.align, TextAlign::Center);
+        assert_eq!((left.bounds.x, left.bounds.y), (16.0, 16.0));
+        assert_eq!(right.bounds.x, left.bounds.x + left.bounds.width + 8.0);
+        assert_eq!(right.bounds.y, left.bounds.y);
+
+        let mut replica = Document::new(ClientId(2));
+        for op in &ops {
             assert!(replica.apply_op(op).is_ok());
         }
         assert_eq!(doc.state_hash(), replica.state_hash());

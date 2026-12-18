@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::ids::{ClientId, LamportClock, NodeId, OpId};
-use crate::scene::{FractionalOrder, LayoutMode, NodeKind, NodeRecord, SceneGraph};
+use crate::scene::{FractionalOrder, LayoutMode, NodeKind, NodeRecord, SceneGraph, TextAlign};
 
 /// Errors produced when validating commands or operations.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -50,6 +50,9 @@ pub enum CoreError {
     /// Padding or gap is non-finite or outside 0..=256.
     #[error("invalid layout spacing")]
     InvalidLayout,
+    /// Radius, stroke width, weight, or alignment is outside the allowed range.
+    #[error("invalid appearance")]
+    InvalidAppearance,
 }
 
 /// Local user intent submitted by UI or tool controllers.
@@ -153,6 +156,19 @@ pub enum Command {
         /// Gap between stacked children.
         gap: f64,
     },
+    /// Replace radius, stroke width, text weight, and alignment.
+    SetChrome {
+        /// Target node.
+        id: NodeId,
+        /// Corner radius.
+        radius: f64,
+        /// Stroke width.
+        stroke_width: f64,
+        /// Text weight.
+        font_weight: u16,
+        /// Text alignment.
+        align: TextAlign,
+    },
 }
 
 /// Deterministic operation payload replicated across replicas.
@@ -250,6 +266,19 @@ pub enum OpPayload {
         /// Gap between stacked children.
         gap: f64,
     },
+    /// Update radius, stroke width, weight, and alignment.
+    SetChrome {
+        /// Target node.
+        id: NodeId,
+        /// Corner radius.
+        radius: f64,
+        /// Stroke width.
+        stroke_width: f64,
+        /// Text weight.
+        font_weight: u16,
+        /// Text alignment.
+        align: TextAlign,
+    },
 }
 
 /// Signed, totally ordered replicated operation.
@@ -274,6 +303,7 @@ enum RegisterKind {
     Name,
     FontSize,
     Layout,
+    Chrome,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -334,6 +364,17 @@ enum RegisterDelta {
         after_gap: f64,
         last_op: OpId,
     },
+    Chrome {
+        before_radius: f64,
+        before_stroke_width: f64,
+        before_weight: u16,
+        before_align: TextAlign,
+        after_radius: f64,
+        after_stroke_width: f64,
+        after_weight: u16,
+        after_align: TextAlign,
+        last_op: OpId,
+    },
 }
 
 impl RegisterDelta {
@@ -349,6 +390,7 @@ impl RegisterDelta {
             Self::Name { .. } => RegisterKind::Name,
             Self::FontSize { .. } => RegisterKind::FontSize,
             Self::Layout { .. } => RegisterKind::Layout,
+            Self::Chrome { .. } => RegisterKind::Chrome,
         }
     }
 
@@ -385,6 +427,23 @@ impl RegisterDelta {
                 before_mode == after_mode
                     && canonical_f64_bits(*before_padding) == canonical_f64_bits(*after_padding)
                     && canonical_f64_bits(*before_gap) == canonical_f64_bits(*after_gap)
+            }
+            Self::Chrome {
+                before_radius,
+                before_stroke_width,
+                before_weight,
+                before_align,
+                after_radius,
+                after_stroke_width,
+                after_weight,
+                after_align,
+                ..
+            } => {
+                canonical_f64_bits(*before_radius) == canonical_f64_bits(*after_radius)
+                    && canonical_f64_bits(*before_stroke_width)
+                        == canonical_f64_bits(*after_stroke_width)
+                    && before_weight == after_weight
+                    && before_align == after_align
             }
         }
     }
@@ -510,6 +569,30 @@ impl RegisterDelta {
                 *after_mode = next_mode;
                 *after_padding = next_padding;
                 *after_gap = next_gap;
+                *last_op = next_op;
+            }
+            (
+                Self::Chrome {
+                    after_radius,
+                    after_stroke_width,
+                    after_weight,
+                    after_align,
+                    last_op,
+                    ..
+                },
+                Self::Chrome {
+                    after_radius: next_radius,
+                    after_stroke_width: next_stroke,
+                    after_weight: next_weight,
+                    after_align: next_align,
+                    last_op: next_op,
+                    ..
+                },
+            ) => {
+                *after_radius = next_radius;
+                *after_stroke_width = next_stroke;
+                *after_weight = next_weight;
+                *after_align = next_align;
                 *last_op = next_op;
             }
             _ => {}
@@ -781,7 +864,8 @@ impl Document {
             | Command::SetText { .. }
             | Command::SetName { .. }
             | Command::SetFontSize { .. }
-            | Command::SetLayout { .. } => Self::build_style_payload(command),
+            | Command::SetLayout { .. }
+            | Command::SetChrome { .. } => Self::build_style_payload(command),
         }
     }
 
@@ -829,6 +913,22 @@ impl Document {
                     mode: *mode,
                     padding: *padding,
                     gap: *gap,
+                })
+            }
+            Command::SetChrome {
+                id,
+                radius,
+                stroke_width,
+                font_weight,
+                align,
+            } => {
+                validate_chrome(*radius, *stroke_width, *font_weight)?;
+                Ok(OpPayload::SetChrome {
+                    id: *id,
+                    radius: *radius,
+                    stroke_width: *stroke_width,
+                    font_weight: *font_weight,
+                    align: *align,
                 })
             }
             _ => Err(CoreError::InvalidText),
@@ -884,7 +984,8 @@ impl Document {
                 | Command::SetText { .. }
                 | Command::SetName { .. }
                 | Command::SetFontSize { .. }
-                | Command::SetLayout { .. },
+                | Command::SetLayout { .. }
+                | Command::SetChrome { .. },
                 _,
             ) => self.capture_style_before(payload),
             _ => BeforeDeltaState::None,
@@ -957,6 +1058,37 @@ impl Document {
                     after_gap: *gap,
                 }
             }
+            OpPayload::SetChrome {
+                id,
+                radius,
+                stroke_width,
+                font_weight,
+                align,
+            } => {
+                let (before_radius, before_stroke_width, before_weight, before_align) = self
+                    .scene
+                    .nodes
+                    .get(id)
+                    .map_or((0.0, 1.0, 500, TextAlign::Left), |r| {
+                        (
+                            r.radius.value,
+                            r.stroke_width.value,
+                            r.font_weight.value,
+                            r.align.value,
+                        )
+                    });
+                BeforeDeltaState::Chrome {
+                    id: *id,
+                    before_radius,
+                    before_stroke_width,
+                    before_weight,
+                    before_align,
+                    after_radius: *radius,
+                    after_stroke_width: *stroke_width,
+                    after_weight: *font_weight,
+                    after_align: *align,
+                }
+            }
             _ => BeforeDeltaState::None,
         }
     }
@@ -1020,7 +1152,8 @@ impl Document {
             | BeforeDeltaState::Text { .. }
             | BeforeDeltaState::Name { .. }
             | BeforeDeltaState::FontSize { .. }
-            | BeforeDeltaState::Layout { .. } => Self::style_register_delta(before, op_id),
+            | BeforeDeltaState::Layout { .. }
+            | BeforeDeltaState::Chrome { .. } => Self::style_register_delta(before, op_id),
         }
     }
 
@@ -1086,6 +1219,30 @@ impl Document {
                     after_mode,
                     after_padding,
                     after_gap,
+                    last_op: op_id,
+                },
+            )),
+            BeforeDeltaState::Chrome {
+                id,
+                before_radius,
+                before_stroke_width,
+                before_weight,
+                before_align,
+                after_radius,
+                after_stroke_width,
+                after_weight,
+                after_align,
+            } => Some((
+                id,
+                RegisterDelta::Chrome {
+                    before_radius,
+                    before_stroke_width,
+                    before_weight,
+                    before_align,
+                    after_radius,
+                    after_stroke_width,
+                    after_weight,
+                    after_align,
                     last_op: op_id,
                 },
             )),
@@ -1195,7 +1352,8 @@ impl Document {
             | OpPayload::SetText { .. }
             | OpPayload::SetName { .. }
             | OpPayload::SetFontSize { .. }
-            | OpPayload::SetLayout { .. } => {
+            | OpPayload::SetLayout { .. }
+            | OpPayload::SetChrome { .. } => {
                 self.apply_style_op(op, is_remote)?;
             }
         }
@@ -1281,7 +1439,35 @@ impl Document {
                     self.record_remote_write(*id, RegisterKind::Layout, op.id);
                 }
             }
+            OpPayload::SetChrome { .. } => self.apply_chrome_op(op, is_remote)?,
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn apply_chrome_op(&mut self, op: &Op, is_remote: bool) -> Result<(), CoreError> {
+        let OpPayload::SetChrome {
+            id,
+            radius,
+            stroke_width,
+            font_weight,
+            align,
+        } = &op.payload
+        else {
+            return Ok(());
+        };
+        validate_chrome(*radius, *stroke_width, *font_weight)?;
+        let record = self
+            .scene
+            .nodes
+            .entry(*id)
+            .or_insert_with(|| NodeRecord::placeholder(*id));
+        let radius_changed = record.radius.merge(op.id, *radius);
+        let stroke_changed = record.stroke_width.merge(op.id, *stroke_width);
+        let weight_changed = record.font_weight.merge(op.id, *font_weight);
+        let align_changed = record.align.merge(op.id, *align);
+        if is_remote && (radius_changed || stroke_changed || weight_changed || align_changed) {
+            self.record_remote_write(*id, RegisterKind::Chrome, op.id);
         }
         Ok(())
     }
@@ -1342,6 +1528,18 @@ impl Document {
         }
         if record.gap.stamp.is_none() {
             record.gap.merge(op_id, 8.0);
+        }
+        if record.radius.stamp.is_none() {
+            record.radius.merge(op_id, 0.0);
+        }
+        if record.stroke_width.stamp.is_none() {
+            record.stroke_width.merge(op_id, 1.0);
+        }
+        if record.font_weight.stamp.is_none() {
+            record.font_weight.merge(op_id, 500);
+        }
+        if record.align.stamp.is_none() {
+            record.align.merge(op_id, TextAlign::Left);
         }
 
         if is_remote {
@@ -1425,6 +1623,19 @@ impl Document {
                             .stamp
                             .is_some_and(|s| s.client == self.client_id)
                         || rec.gap.stamp.is_some_and(|s| s.client == self.client_id))
+            }
+            RegisterKind::Chrome => {
+                rec.is_visible()
+                    && (rec.radius.stamp.is_some_and(|s| s.client == self.client_id)
+                        || rec
+                            .stroke_width
+                            .stamp
+                            .is_some_and(|s| s.client == self.client_id)
+                        || rec
+                            .font_weight
+                            .stamp
+                            .is_some_and(|s| s.client == self.client_id)
+                        || rec.align.stamp.is_some_and(|s| s.client == self.client_id))
             }
         }
     }
@@ -1581,7 +1792,8 @@ impl Document {
                 | RegisterDelta::Text { .. }
                 | RegisterDelta::Name { .. }
                 | RegisterDelta::FontSize { .. }
-                | RegisterDelta::Layout { .. } => {
+                | RegisterDelta::Layout { .. }
+                | RegisterDelta::Chrome { .. } => {
                     self.apply_style_delta(*id, delta, is_undo, emitted)?;
                 }
             }
@@ -1649,7 +1861,9 @@ impl Document {
                 },
                 last_op,
             ),
-            RegisterDelta::FontSize { .. } | RegisterDelta::Layout { .. } => {
+            RegisterDelta::FontSize { .. }
+            | RegisterDelta::Layout { .. }
+            | RegisterDelta::Chrome { .. } => {
                 return self.apply_metric_delta(id, delta, is_undo, emitted);
             }
             _ => return Ok(()),
@@ -1729,6 +1943,49 @@ impl Document {
                 *last_op = op.id;
                 emitted.push(op);
             }
+            RegisterDelta::Chrome {
+                before_radius,
+                before_stroke_width,
+                before_weight,
+                before_align,
+                after_radius,
+                after_stroke_width,
+                after_weight,
+                after_align,
+                last_op,
+            } => {
+                if !self.can_compensate(id, RegisterKind::Chrome, *last_op) {
+                    return Ok(());
+                }
+                let (radius, stroke_width, font_weight, align) = if is_undo {
+                    (
+                        *before_radius,
+                        *before_stroke_width,
+                        *before_weight,
+                        *before_align,
+                    )
+                } else {
+                    (
+                        *after_radius,
+                        *after_stroke_width,
+                        *after_weight,
+                        *after_align,
+                    )
+                };
+                let op = Op {
+                    id: self.mint_op_id(),
+                    payload: OpPayload::SetChrome {
+                        id,
+                        radius,
+                        stroke_width,
+                        font_weight,
+                        align,
+                    },
+                };
+                self.apply_op(&op)?;
+                *last_op = op.id;
+                emitted.push(op);
+            }
             _ => {}
         }
         Ok(())
@@ -1791,6 +2048,14 @@ impl Document {
             h.write_f64(rec.padding.value);
             h.write_opt_op_id(rec.gap.stamp);
             h.write_f64(rec.gap.value);
+            h.write_opt_op_id(rec.radius.stamp);
+            h.write_f64(rec.radius.value);
+            h.write_opt_op_id(rec.stroke_width.stamp);
+            h.write_f64(rec.stroke_width.value);
+            h.write_opt_op_id(rec.font_weight.stamp);
+            h.write_u64(u64::from(rec.font_weight.value));
+            h.write_opt_op_id(rec.align.stamp);
+            h.write_u8(rec.align.value.hash_byte());
         }
         h.finish()
     }
@@ -1861,6 +2126,17 @@ enum BeforeDeltaState {
         after_padding: f64,
         after_gap: f64,
     },
+    Chrome {
+        id: NodeId,
+        before_radius: f64,
+        before_stroke_width: f64,
+        before_weight: u16,
+        before_align: TextAlign,
+        after_radius: f64,
+        after_stroke_width: f64,
+        after_weight: u16,
+        after_align: TextAlign,
+    },
 }
 
 fn canonical_f64_bits(v: f64) -> u64 {
@@ -1920,6 +2196,20 @@ fn validate_spacing(value: f64) -> Result<(), CoreError> {
         Ok(())
     } else {
         Err(CoreError::InvalidLayout)
+    }
+}
+
+fn validate_chrome(radius: f64, stroke_width: f64, font_weight: u16) -> Result<(), CoreError> {
+    let weight_ok = matches!(font_weight, 400 | 500 | 600 | 700);
+    if radius.is_finite()
+        && (0.0..=200.0).contains(&radius)
+        && stroke_width.is_finite()
+        && (0.0..=24.0).contains(&stroke_width)
+        && weight_ok
+    {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidAppearance)
     }
 }
 

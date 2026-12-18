@@ -13,7 +13,7 @@
 ## Phases
 - **Phase 0 (Done)**: Software factory, `canvas-core`, `canvas-wasm`, `collab-server`, `verify-harness`, 4-zone workbench, Bombadil, pre-push hooks.
 - **Phase 1 (Done)**: Multi-project SQLite + auth/rooms + UI (`F1.3`), scene tree & reparenting (`F1.1`), spatial index & drag/resize (`F1.2`), text, fill/stroke, screen frames (`F3.1`).
-- **Phase 2 (Active)**: Screen composition (`F3.1`): children inside the selected frame, drag-reparent, editable `X`/`Y`/`W`/`H`, font size, frame clip, stack layout with padding and gaps.
+- **Phase 2 (Active)**: Screen composition and fidelity (`F3.1`): frames, type, geometry, stack and row layout, corner radius, stroke width, text weight and alignment. Gradient, icons, and images stay later.
 - **Phase 3**: Snapshot compaction, reconnect catch-up, server `ClientId` (`F2.1`), cursors, per-user undo/redo (`F2.2`).
 - **Phase 4**: Vector paths, renderer batching & release fuzzing (`F4.1`).
 
