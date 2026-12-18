@@ -1,0 +1,19 @@
+{
+  "task": "T033",
+  "base": "ec8ba5615ceadd3b85747a752d2979abe3e15ed6",
+  "impl_files": [],
+  "proof_files": [
+    "web/tests/bombadil/canvas.spec.ts"
+  ],
+  "scope_non_proof_changed": [],
+  "file_hashes": {
+    "web/tests/bombadil/canvas.spec.ts": "b6debc131efb34dac873ee357abb77cadb90fb2119b1cee65034d46b66406317"
+  },
+  "proofs": [
+    {
+      "proof": "web/tests/bombadil/canvas.spec.ts::undoRedoGesture",
+      "red": "skipped",
+      "green": "pass"
+    }
+  ]
+}

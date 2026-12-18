@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 8 — Close the Catch-Up Seam, Text & Zoom Fidelity",
   "max_critic_retries": 3,
-  "tasks_since_retro": 4,
+  "tasks_since_retro": 5,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -143,17 +143,17 @@
     {
       "id": "T033",
       "feature_id": "F2.2",
-      "title": "Fix undoRedoGesture failure: Undo button does not revert canvas drag",
-      "status": "todo",
+      "title": "Fix stale undoRedoGesture: dispatch buttons: 1 drag on the created rect and verify undo/redo",
+      "status": "done",
       "retry_count": 0,
-      "escaped_from": "T009",
+      "escaped_from": "T029",
       "files_scope": [
         "web/src/ui/app.ts",
         "web/tests/bombadil/canvas.spec.ts"
       ],
       "acceptance_criteria": [
         {
-          "criterion": "Bombadil undoRedoGesture sees the visible Undo button revert a canvas drag back to the pre-drag geometry in the visible inspector",
+          "criterion": "Bombadil undoRedoGesture dispatches a realistic buttons: 1 drag on the newly created rectangle, asserts it moved, and verifies the visible Undo and Redo buttons revert and reapply the drag on the same selected node in the visible inspector",
           "proof": "web/tests/bombadil/canvas.spec.ts::undoRedoGesture"
         }
       ]

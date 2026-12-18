@@ -122,6 +122,10 @@ const undoRedoGesture = checkedAction("undoRedoGesture", async (document, window
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
     openBtn.click();
   }
+  const newBtn = document.getElementById("btn-new-project");
+  if (newBtn instanceof HTMLElement) {
+    newBtn.click();
+  }
   openInsertMenu(document);
   const rectBtn = document.getElementById("btn-rect");
   const undoBtn = document.getElementById("btn-undo");
@@ -133,31 +137,98 @@ const undoRedoGesture = checkedAction("undoRedoGesture", async (document, window
     throw new Error("Undo/Redo toolbar buttons must be visible");
   }
   rectBtn.click();
+  const beforeNode = selectedLayerKey(document);
   const beforeDrag = inspectorGeom(document);
+  const [x, y, w, h] = beforeDrag.split(",").map(Number);
+  if (
+    !beforeNode ||
+    x === undefined ||
+    y === undefined ||
+    w === undefined ||
+    h === undefined ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(w) ||
+    !Number.isFinite(h)
+  ) {
+    throw new Error(
+      `Expected created rectangle to be selected with valid geometry, got node='${beforeNode}', geom='${beforeDrag}'`,
+    );
+  }
   const rect = canvas.getBoundingClientRect();
-  const startX = rect.left + 140;
-  const startY = rect.top + 140;
+  // Fresh project starts at default camera (panX = -80, panY = -80, zoom = 1).
+  const startX = rect.left + x + w / 2 + 80;
+  const startY = rect.top + y + h / 2 + 80;
   canvas.dispatchEvent(
-    new PointerEvent("pointerdown", { bubbles: true, clientX: startX, clientY: startY }),
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      button: 0,
+      buttons: 1,
+      clientX: startX,
+      clientY: startY,
+    }),
   );
   window.dispatchEvent(
-    new PointerEvent("pointermove", { bubbles: true, clientX: startX + 20, clientY: startY + 15 }),
+    new PointerEvent("pointermove", {
+      bubbles: true,
+      buttons: 1,
+      clientX: startX + 20,
+      clientY: startY + 15,
+    }),
   );
   window.dispatchEvent(
-    new PointerEvent("pointermove", { bubbles: true, clientX: startX + 45, clientY: startY + 30 }),
+    new PointerEvent("pointermove", {
+      bubbles: true,
+      buttons: 1,
+      clientX: startX + 45,
+      clientY: startY + 30,
+    }),
   );
   window.dispatchEvent(
-    new PointerEvent("pointerup", { bubbles: true, clientX: startX + 45, clientY: startY + 30 }),
+    new PointerEvent("pointerup", {
+      bubbles: true,
+      button: 0,
+      buttons: 0,
+      clientX: startX + 45,
+      clientY: startY + 30,
+    }),
   );
+  const afterDragNode = selectedLayerKey(document);
   const afterDrag = inspectorGeom(document);
+  if (afterDragNode !== beforeNode) {
+    throw new Error(
+      `Expected drag to keep created rectangle selected ('${beforeNode}'), got '${afterDragNode}'`,
+    );
+  }
+  if (afterDrag === beforeDrag) {
+    throw new Error(`Expected canvas drag to move rectangle from '${beforeDrag}'`);
+  }
   undoBtn.click();
+  const afterUndoNode = selectedLayerKey(document);
   const afterUndo = inspectorGeom(document);
-  if (afterDrag !== beforeDrag && afterUndo !== beforeDrag) {
+  if (afterUndoNode !== beforeNode) {
+    throw new Error(
+      `Expected Undo to keep dragged rectangle selected ('${beforeNode}'), got '${afterUndoNode}'`,
+    );
+  }
+  if (afterUndo !== beforeDrag) {
     throw new Error(
       `Expected Undo button to revert drag ('${afterDrag}' -> '${beforeDrag}'), got '${afterUndo}'`,
     );
   }
   redoBtn.click();
+  const afterRedoNode = selectedLayerKey(document);
+  const afterRedo = inspectorGeom(document);
+  if (afterRedoNode !== beforeNode) {
+    throw new Error(
+      `Expected Redo to keep dragged rectangle selected ('${beforeNode}'), got '${afterRedoNode}'`,
+    );
+  }
+  if (afterRedo !== afterDrag) {
+    throw new Error(
+      `Expected Redo button to reapply drag ('${beforeDrag}' -> '${afterDrag}'), got '${afterRedo}'`,
+    );
+  }
 });
 
 const zoomControlsGesture = checkedAction("zoomControlsGesture", async (document) => {
@@ -391,6 +462,16 @@ const createTextGesture = checkedAction("createTextGesture", async (document) =>
     throw new Error("Layers must show the new Text node");
   }
 });
+
+function selectedLayerKey(document: Document): string {
+  const selected = document.querySelector("#layers-list .layer-item.is-selected");
+  if (!(selected instanceof HTMLElement)) {
+    return "";
+  }
+  const client = selected.dataset.client ?? "";
+  const seq = selected.dataset.seq ?? "";
+  return client && seq ? `${client}:${seq}` : "";
+}
 
 function inspectorGeom(document: Document): string {
   const ids = ["inspector-x", "inspector-y", "inspector-w", "inspector-h"];

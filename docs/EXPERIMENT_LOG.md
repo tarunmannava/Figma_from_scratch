@@ -705,6 +705,32 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 049 — Decision: Spend More on Verification Than on Writing
+- **Status**: Human decision (process pivot); implemented in Entries 046–048.
+- **Goal**: Record why the factory shifted effort from generating code to proving it.
+- **Verification Run**:
+  - Audit of the factory against the "slop into gold" talk (Lauren / Potato, Graphbot): deterministic code constraints first, then runtime and formal verification, prose last; most agent tokens go to verification; "if the inner loop produces slop, automating it produces more slop."
+- **What Verification Caught / Observed**:
+  - Gates were green while quality signals were not: the Critic never failed a task in 29 commits (it graded its own session's work), T026 was marked done with an untested criterion, T029 was found by the human, TLA+ was never model-checked, and 38 Bombadil assertions were no-ops.
+  - Cross-model review worked: a second model (Gemini) as Critic found 14 defects in the new tooling; running injected failures, not reading code, exposed the dead Bombadil assertions.
+- **How We Improved**:
+  - Verification became the gate on `done`: proof-linked criteria, red/green `make prove`, real TLC, live Bombadil checks, factory unit tests, independent Critic (different context, ideally a different model), and `escaped_from` as the quality metric to watch (should trend down while Critic failures become non-zero).
+
+---
+
+## Entry 050 — Stale undoRedoGesture (T033 hotfix, escaped from T029)
+- **Status**: Critic PASS (Executor: Gemini; Critic: Claude). `make check` red only on T032 `composeScreenGesture`.
+- **Goal**: Triage the newly-live `undoRedoGesture` failure: stale test or product bug.
+- **Verification Run**:
+  - `make prove TASK=T033`: red=skipped (test-only), green=pass; 3 smoke runs without `undoRedoGesture` violations.
+  - Critic mutants in `app.ts`: removing `bridge.undo()` fails with `Expected Undo button to revert drag`; removing `bridge.redo()` fails with `Expected Redo button to reapply drag`; unmutated passes.
+- **What Verification Caught / Observed**:
+  - Stale test, not an undo bug: synthetic pointer events lacked `buttons`, so T029's `buttons === 0` release aborted the drag, and fixed `(140, 140)` coordinates hit a different rect, comparing two nodes' geometry. The old check passed vacuously whenever the drag did nothing.
+- **How We Improved**:
+  - Gesture starts a fresh project, drags the created rect's centre with `buttons: 1`, and asserts same node, non-zero move, Undo revert, and Redo reapply. `dragOnCanvas` has the same stale pattern (no assertions depend on it yet).
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>
