@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::ids::{ClientId, LamportClock, NodeId, OpId};
-use crate::scene::{NodeKind, NodeRecord, SceneGraph};
+use crate::scene::{FractionalOrder, NodeKind, NodeRecord, SceneGraph};
 
 /// Errors produced when validating commands or operations.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -17,6 +17,15 @@ pub enum CoreError {
     /// Size dimensions must be non-negative.
     #[error("negative node dimension")]
     NegativeDimension,
+    /// Reparenting target parent does not exist, is deleted, or is not a `Frame`.
+    #[error("invalid parent node")]
+    InvalidParent,
+    /// Reparenting would introduce a self-parent or ancestor cycle.
+    #[error("parent cycle detected")]
+    CycleDetected,
+    /// Fractional order key is empty, malformed, or out of bounds.
+    #[error("invalid fractional order key")]
+    InvalidOrderKey,
     /// Project identifier is empty or contains disallowed characters.
     #[error("invalid project id")]
     InvalidProjectId,
@@ -72,6 +81,15 @@ pub enum Command {
         /// Target node.
         id: NodeId,
     },
+    /// Reparent a node into a `Frame` (or `None` for root) with deterministic fractional order.
+    ReparentNode {
+        /// Target node.
+        id: NodeId,
+        /// Destination parent frame (`None` moves node to canvas root).
+        parent: Option<NodeId>,
+        /// Deterministic fractional order key among siblings.
+        order: FractionalOrder,
+    },
 }
 
 /// Deterministic operation payload replicated across replicas.
@@ -108,6 +126,15 @@ pub enum OpPayload {
     DeleteNode {
         /// Target node.
         id: NodeId,
+    },
+    /// Reparent a node under `parent` (`None` = root) with fractional `order`.
+    ReparentNode {
+        /// Target node.
+        id: NodeId,
+        /// Destination parent frame (`None` = root).
+        parent: Option<NodeId>,
+        /// Fractional order key among siblings.
+        order: FractionalOrder,
     },
 }
 
@@ -151,10 +178,10 @@ impl Document {
     /// Validates and applies a local [`Command`], emitting the replicated [`Op`].
     ///
     /// # Errors
-    /// Returns [`CoreError`] if coordinates are non-finite or dimensions are negative.
+    /// Returns [`CoreError`] if coordinates are non-finite, dimensions are negative,
+    /// or reparenting targets an invalid parent / introduces a cycle.
     pub fn dispatch(&mut self, command: &Command) -> Result<Op, CoreError> {
-        let op_id = self.mint_op_id();
-        let payload = match *command {
+        let payload = match command {
             Command::CreateNode {
                 kind,
                 x,
@@ -163,8 +190,8 @@ impl Document {
                 height,
                 z_index,
             } => {
-                validate_finite_pair([x, y])?;
-                validate_size([width, height])?;
+                validate_finite_pair([*x, *y])?;
+                validate_size([*width, *height])?;
                 let id = NodeId {
                     client: self.client_id,
                     seq: self.next_seq,
@@ -172,29 +199,54 @@ impl Document {
                 self.next_seq = self.next_seq.saturating_add(1);
                 OpPayload::CreateNode {
                     id,
-                    kind,
-                    position: [x, y],
-                    size: [width, height],
-                    z_index,
+                    kind: *kind,
+                    position: [*x, *y],
+                    size: [*width, *height],
+                    z_index: *z_index,
                 }
             }
             Command::MoveNode { id, x, y } => {
-                validate_finite_pair([x, y])?;
+                validate_finite_pair([*x, *y])?;
                 OpPayload::MoveNode {
-                    id,
-                    position: [x, y],
+                    id: *id,
+                    position: [*x, *y],
                 }
             }
             Command::ResizeNode { id, width, height } => {
-                validate_size([width, height])?;
+                validate_size([*width, *height])?;
                 OpPayload::ResizeNode {
-                    id,
-                    size: [width, height],
+                    id: *id,
+                    size: [*width, *height],
                 }
             }
-            Command::DeleteNode { id } => OpPayload::DeleteNode { id },
+            Command::DeleteNode { id } => OpPayload::DeleteNode { id: *id },
+            Command::ReparentNode { id, parent, order } => {
+                if FractionalOrder::parse(order.as_str()).is_none() {
+                    return Err(CoreError::InvalidOrderKey);
+                }
+                if *parent == Some(*id) {
+                    return Err(CoreError::CycleDetected);
+                }
+                if let Some(parent_id) = parent {
+                    let Some(parent_rec) = self.scene.nodes.get(parent_id) else {
+                        return Err(CoreError::InvalidParent);
+                    };
+                    if !parent_rec.is_visible() || parent_rec.kind.value != NodeKind::Frame {
+                        return Err(CoreError::InvalidParent);
+                    }
+                    if self.scene.is_ancestor(*id, *parent_id) {
+                        return Err(CoreError::CycleDetected);
+                    }
+                }
+                OpPayload::ReparentNode {
+                    id: *id,
+                    parent: *parent,
+                    order: order.clone(),
+                }
+            }
         };
 
+        let op_id = self.mint_op_id();
         let op = Op { id: op_id, payload };
         self.apply_op(&op)?;
         Ok(op)
@@ -205,7 +257,8 @@ impl Document {
     /// Returns `Ok(true)` if newly applied, or `Ok(false)` if already seen.
     ///
     /// # Errors
-    /// Returns [`CoreError`] if the operation payload contains invalid floats or negative sizes.
+    /// Returns [`CoreError`] if the operation payload contains invalid floats, negative sizes,
+    /// malformed fractional order keys, or self-parenting.
     pub fn apply_op(&mut self, op: &Op) -> Result<bool, CoreError> {
         if self.applied_ops.contains(&op.id) {
             return Ok(false);
@@ -236,6 +289,10 @@ impl Document {
                 record.position.merge(op.id, *position);
                 record.size.merge(op.id, *size);
                 record.z_index.merge(op.id, *z_index);
+                record.parent.merge(op.id, None);
+                record
+                    .order
+                    .merge(op.id, FractionalOrder::from_z_index(*z_index));
             }
             OpPayload::MoveNode { id, position } => {
                 validate_finite_pair(*position)?;
@@ -265,6 +322,21 @@ impl Document {
                     Some(prev) => prev.max(op.id),
                     None => op.id,
                 });
+            }
+            OpPayload::ReparentNode { id, parent, order } => {
+                if FractionalOrder::parse(order.as_str()).is_none() {
+                    return Err(CoreError::InvalidOrderKey);
+                }
+                if *parent == Some(*id) {
+                    return Err(CoreError::CycleDetected);
+                }
+                let record = self
+                    .scene
+                    .nodes
+                    .entry(*id)
+                    .or_insert_with(|| NodeRecord::placeholder(*id));
+                record.parent.merge(op.id, *parent);
+                record.order.merge(op.id, order.clone());
             }
         }
 
@@ -299,6 +371,19 @@ impl Document {
             h.write_f64(rec.size.value[1]);
             h.write_opt_op_id(rec.z_index.stamp);
             h.write_bytes(&rec.z_index.value.to_le_bytes());
+            h.write_opt_op_id(rec.parent.stamp);
+            match rec.parent.value {
+                Some(pid) => {
+                    h.write_u8(1);
+                    h.write_u64(pid.client.0);
+                    h.write_u64(pid.seq);
+                }
+                None => h.write_u8(0),
+            }
+            h.write_opt_op_id(rec.order.stamp);
+            let order_bytes = rec.order.value.as_str().as_bytes();
+            h.write_u64(order_bytes.len() as u64);
+            h.write_bytes(order_bytes);
         }
         h.finish()
     }
@@ -373,5 +458,200 @@ impl Fnv1a64 {
 
     const fn finish(self) -> u64 {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Vec2;
+
+    fn node_id_from_op(op: &Op) -> Option<NodeId> {
+        match op.payload {
+            OpPayload::CreateNode { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn reparent_node_into_frame_and_fractional_ordering() {
+        let mut doc = Document::new(ClientId(1));
+        let Ok(f1_op) = doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Frame,
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 400.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let Ok(r1_op) = doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 20.0,
+            y: 20.0,
+            width: 100.0,
+            height: 100.0,
+            z_index: 2,
+        }) else {
+            return;
+        };
+        let Ok(r2_op) = doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Rectangle,
+            x: 40.0,
+            y: 40.0,
+            width: 100.0,
+            height: 100.0,
+            z_index: 3,
+        }) else {
+            return;
+        };
+        let Ok(e1_op) = doc.dispatch(&Command::CreateNode {
+            kind: NodeKind::Ellipse,
+            x: 30.0,
+            y: 30.0,
+            width: 80.0,
+            height: 80.0,
+            z_index: 4,
+        }) else {
+            return;
+        };
+
+        let (Some(f1), Some(r1), Some(r2), Some(e1)) = (
+            node_id_from_op(&f1_op),
+            node_id_from_op(&r1_op),
+            node_id_from_op(&r2_op),
+            node_id_from_op(&e1_op),
+        ) else {
+            return;
+        };
+
+        let Some(ord_first) = FractionalOrder::between(None, None) else {
+            return;
+        };
+        let Some(ord_last) = FractionalOrder::between(Some(&ord_first), None) else {
+            return;
+        };
+        let Some(ord_mid) = FractionalOrder::between(Some(&ord_first), Some(&ord_last)) else {
+            return;
+        };
+
+        assert!(doc
+            .dispatch(&Command::ReparentNode {
+                id: r1,
+                parent: Some(f1),
+                order: ord_first,
+            })
+            .is_ok());
+        assert!(doc
+            .dispatch(&Command::ReparentNode {
+                id: r2,
+                parent: Some(f1),
+                order: ord_last,
+            })
+            .is_ok());
+        assert!(doc
+            .dispatch(&Command::ReparentNode {
+                id: e1,
+                parent: Some(f1),
+                order: ord_mid,
+            })
+            .is_ok());
+
+        let children = doc.scene.children_of(Some(f1));
+        let child_ids: Vec<NodeId> = children.iter().map(|n| n.id).collect();
+        assert_eq!(child_ids, vec![r1, e1, r2]);
+
+        // Pre-order DFS places frame before its children, so hit_test picks topmost child `r2`.
+        assert_eq!(doc.scene.hit_test(Vec2::new(60.0, 60.0)), Some(r2));
+
+        // Local validation rejects non-Frame parent and self/ancestor cycles.
+        assert_eq!(
+            doc.dispatch(&Command::ReparentNode {
+                id: e1,
+                parent: Some(r1),
+                order: FractionalOrder::default_root(),
+            }),
+            Err(CoreError::InvalidParent)
+        );
+        assert_eq!(
+            doc.dispatch(&Command::ReparentNode {
+                id: f1,
+                parent: Some(f1),
+                order: FractionalOrder::default_root(),
+            }),
+            Err(CoreError::CycleDetected)
+        );
+    }
+
+    #[test]
+    fn concurrent_and_out_of_order_reparent_converges_cycle_free() {
+        let mut a = Document::new(ClientId(1));
+        let mut b = Document::new(ClientId(2));
+
+        let Ok(f1_op) = a.dispatch(&Command::CreateNode {
+            kind: NodeKind::Frame,
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 200.0,
+            z_index: 1,
+        }) else {
+            return;
+        };
+        let Ok(f2_op) = b.dispatch(&Command::CreateNode {
+            kind: NodeKind::Frame,
+            x: 10.0,
+            y: 10.0,
+            width: 150.0,
+            height: 150.0,
+            z_index: 2,
+        }) else {
+            return;
+        };
+        let (Some(f1), Some(f2)) = (node_id_from_op(&f1_op), node_id_from_op(&f2_op)) else {
+            return;
+        };
+
+        // Sync initial frames so both replicas have both frames.
+        assert!(a.apply_op(&f2_op).is_ok());
+        assert!(b.apply_op(&f1_op).is_ok());
+
+        // Concurrent opposing reparents: A puts f1 inside f2, B puts f2 inside f1.
+        let Ok(rep_a) = a.dispatch(&Command::ReparentNode {
+            id: f1,
+            parent: Some(f2),
+            order: FractionalOrder::default_root(),
+        }) else {
+            return;
+        };
+        let Ok(rep_b) = b.dispatch(&Command::ReparentNode {
+            id: f2,
+            parent: Some(f1),
+            order: FractionalOrder::default_root(),
+        }) else {
+            return;
+        };
+
+        assert!(a.apply_op(&rep_b).is_ok());
+        assert!(b.apply_op(&rep_a).is_ok());
+
+        assert!(a.scene.is_acyclic());
+        assert!(b.scene.is_acyclic());
+        assert_eq!(a.state_hash(), b.state_hash());
+        assert_eq!(a.scene.visible_nodes(), b.scene.visible_nodes());
+
+        // Third replica receives ReparentNode ops BEFORE CreateNode ops.
+        let mut c = Document::new(ClientId(3));
+        assert!(c.apply_op(&rep_b).is_ok());
+        assert!(c.scene.is_acyclic());
+        assert!(c.apply_op(&rep_a).is_ok());
+        assert!(c.scene.is_acyclic());
+        assert!(c.apply_op(&f2_op).is_ok());
+        assert!(c.scene.is_acyclic());
+        assert!(c.apply_op(&f1_op).is_ok());
+        assert!(c.scene.is_acyclic());
+        assert_eq!(c.state_hash(), a.state_hash());
+        assert_eq!(c.scene.visible_nodes(), a.scene.visible_nodes());
     }
 }

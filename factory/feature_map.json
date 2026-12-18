@@ -167,11 +167,30 @@
       "day_range": [4, 10],
       "title": "Hierarchical Scene Tree, Fractional Z-Order & Cycle-Free Reparenting",
       "owner": "crates/canvas-core",
-      "status": "planned",
-      "paths": [],
-      "test_paths": [],
-      "test_commands": [],
-      "required_symbols": [],
+      "status": "scaffolded",
+      "paths": [
+        "crates/canvas-core/src/scene.rs",
+        "crates/canvas-core/src/ops.rs",
+        "crates/verify-harness/src/lib.rs",
+        "spec/formal/crdt_sync.tla"
+      ],
+      "test_paths": [
+        "crates/canvas-core/src/scene.rs",
+        "crates/canvas-core/src/ops.rs",
+        "crates/verify-harness/src/lib.rs"
+      ],
+      "test_commands": [
+        "cargo test -p canvas-core",
+        "cargo test -p verify-harness"
+      ],
+      "required_symbols": [
+        "pub struct FractionalOrder",
+        "pub fn effective_parent",
+        "pub fn is_acyclic",
+        "ReparentNode",
+        "pub fn run_dst_reparent_cycle_freedom_simulation",
+        "prop_concurrent_reparent_never_cycles_and_converges"
+      ],
       "verification_gates": ["proptest", "dst_simulation", "formal_spec"]
     },
     {

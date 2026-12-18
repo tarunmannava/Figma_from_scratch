@@ -5,7 +5,8 @@
 
 #![forbid(unsafe_code)]
 
-use canvas_core::{ClientId, Command, Document, NodeKind, Op};
+use canvas_core::scene::FractionalOrder;
+use canvas_core::{ClientId, Command, Document, NodeId, NodeKind, Op, OpPayload};
 
 /// Deterministic `SplitMix64` PRNG for repeatable simulation runs.
 #[derive(Debug, Clone)]
@@ -102,6 +103,151 @@ pub fn run_dst_convergence_simulation(
     replicas.iter().all(|doc| doc.state_hash() == expected_hash)
 }
 
+fn pick_sibling_order(
+    doc: &Document,
+    parent: Option<NodeId>,
+    rng: &mut SeededRng,
+) -> FractionalOrder {
+    let siblings = doc.scene.children_of(parent);
+    if siblings.is_empty() {
+        return FractionalOrder::default_root();
+    }
+    let pos = rng.next_usize(siblings.len() + 1);
+    let before = pos
+        .checked_sub(1)
+        .and_then(|i| siblings.get(i))
+        .map(|n| &n.order);
+    let after = siblings.get(pos).map(|n| &n.order);
+    match (before, after) {
+        (Some(b), Some(a)) if b >= a => {
+            FractionalOrder::between(Some(a), None).unwrap_or_else(FractionalOrder::default_root)
+        }
+        _ => FractionalOrder::between(before, after).unwrap_or_else(FractionalOrder::default_root),
+    }
+}
+
+fn deliver_shuffled_ops_acyclic(
+    replicas: &mut [Document],
+    network_queue: &[Op],
+    rng: &mut SeededRng,
+) -> bool {
+    for doc in replicas {
+        let mut inbox = network_queue.to_vec();
+        while !inbox.is_empty() {
+            let pick = rng.next_usize(inbox.len());
+            let op = inbox.swap_remove(pick);
+            if doc.apply_op(&op).is_err() || !doc.scene.is_acyclic() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Runs a seeded DST simulation of concurrent frame creation and hierarchical reparenting.
+///
+/// Replicas independently create frames and shapes, concurrently reparent frames into each
+/// other (forming potential mutual-ancestor conflicts), and receive all operations in distinct
+/// shuffled orders with duplicate delivery. Returns `true` iff every replica remains acyclic
+/// after every op and all replicas converge to the identical `state_hash()` and `visible_nodes()`.
+#[must_use]
+pub fn run_dst_reparent_cycle_freedom_simulation(
+    seed: u64,
+    client_count: usize,
+    rounds: usize,
+) -> bool {
+    if client_count == 0 {
+        return true;
+    }
+
+    let mut rng = SeededRng::new(seed);
+    let mut replicas: Vec<Document> = (1..=client_count)
+        .map(|i| Document::new(ClientId(i as u64)))
+        .collect();
+    let mut network_queue: Vec<Op> = Vec::new();
+    let mut frame_ids: Vec<NodeId> = Vec::new();
+    let mut all_ids: Vec<NodeId> = Vec::new();
+
+    for doc in &mut replicas {
+        for step in 0..2 {
+            let kind = if step == 0 {
+                NodeKind::Frame
+            } else {
+                NodeKind::Rectangle
+            };
+            let cmd = Command::CreateNode {
+                kind,
+                x: f64::from(step * 40),
+                y: f64::from(step * 30),
+                width: 240.0,
+                height: 180.0,
+                z_index: i64::from(step),
+            };
+            if let Ok(op) = doc.dispatch(&cmd) {
+                if let OpPayload::CreateNode { id, .. } = op.payload {
+                    if kind == NodeKind::Frame {
+                        frame_ids.push(id);
+                    }
+                    all_ids.push(id);
+                }
+                network_queue.push(op);
+            }
+        }
+    }
+
+    if rng.next_u64().is_multiple_of(2) {
+        for doc in &mut replicas {
+            for op in &network_queue {
+                if doc.apply_op(op).is_err() || !doc.scene.is_acyclic() {
+                    return false;
+                }
+            }
+        }
+    }
+
+    for _ in 0..rounds {
+        for doc in &mut replicas {
+            if all_ids.is_empty() || frame_ids.is_empty() {
+                continue;
+            }
+            let target = all_ids[rng.next_usize(all_ids.len())];
+            let target_parent = if rng.next_u64().is_multiple_of(4) {
+                None
+            } else {
+                let cand = frame_ids[rng.next_usize(frame_ids.len())];
+                (cand != target).then_some(cand)
+            };
+            let order = pick_sibling_order(doc, target_parent, &mut rng);
+
+            if let Ok(op) = doc.dispatch(&Command::ReparentNode {
+                id: target,
+                parent: target_parent,
+                order,
+            }) {
+                if !doc.scene.is_acyclic() {
+                    return false;
+                }
+                network_queue.push(op.clone());
+                if rng.next_u64().is_multiple_of(3) {
+                    network_queue.push(op);
+                }
+            }
+        }
+    }
+
+    if !deliver_shuffled_ops_acyclic(&mut replicas, &network_queue, &mut rng) {
+        return false;
+    }
+
+    let expected_hash = replicas[0].state_hash();
+    let expected_visible = replicas[0].scene.visible_nodes();
+    replicas.iter().all(|doc| {
+        doc.scene.is_acyclic()
+            && doc.state_hash() == expected_hash
+            && doc.scene.visible_nodes() == expected_visible
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +274,154 @@ mod tests {
         #[test]
         fn prop_dst_always_converges(seed in any::<u64>()) {
             prop_assert!(run_dst_convergence_simulation(seed, 4, 8));
+        }
+
+        #[test]
+        fn prop_concurrent_reparent_never_cycles_and_converges(
+            seed in any::<u64>(),
+            clients in 2usize..=5,
+            rounds in 2usize..=6,
+        ) {
+            prop_assert!(run_dst_reparent_cycle_freedom_simulation(seed, clients, rounds));
+        }
+
+        #[test]
+        fn prop_fractional_order_between_is_strict(
+            ops in prop::collection::vec(0u8..3, 1..40),
+        ) {
+            let mut keys: Vec<FractionalOrder> = Vec::new();
+            for (idx, choice) in ops.into_iter().enumerate() {
+                let next = if keys.is_empty() {
+                    FractionalOrder::between(None, None)
+                } else {
+                    let pos = match choice {
+                        0 => 0,
+                        1 => keys.len(),
+                        _ => (idx * 7) % keys.len(),
+                    };
+                    let before = pos.checked_sub(1).and_then(|i| keys.get(i));
+                    let after = keys.get(pos);
+                    let inserted = FractionalOrder::between(before, after);
+                    prop_assert!(inserted.is_some());
+                    if let Some(ref k) = inserted {
+                        if let Some(b) = before {
+                            prop_assert!(b < k);
+                        }
+                        if let Some(a) = after {
+                            prop_assert!(k < a);
+                        }
+                        prop_assert!(FractionalOrder::parse(k.as_str()).is_some());
+                    }
+                    keys.insert(pos, inserted.clone().unwrap_or_else(FractionalOrder::default_root));
+                    continue;
+                };
+                prop_assert!(next.is_some());
+                if let Some(k) = next {
+                    prop_assert!(FractionalOrder::parse(k.as_str()).is_some());
+                    keys.push(k);
+                }
+            }
+            for win in keys.windows(2) {
+                prop_assert!(win[0] < win[1]);
+            }
+        }
+
+        #[test]
+        fn prop_reparent_permutations_always_acyclic_and_convergent(seed in any::<u64>()) {
+            let mut c1 = Document::new(ClientId(1));
+            let mut c2 = Document::new(ClientId(2));
+            let mut c3 = Document::new(ClientId(3));
+
+            let Ok(f1_op) = c1.dispatch(&Command::CreateNode {
+                kind: NodeKind::Frame,
+                x: 0.0,
+                y: 0.0,
+                width: 300.0,
+                height: 300.0,
+                z_index: 1,
+            }) else {
+                return Err(TestCaseError::fail("f1 create failed"));
+            };
+            let Ok(f2_op) = c2.dispatch(&Command::CreateNode {
+                kind: NodeKind::Frame,
+                x: 20.0,
+                y: 20.0,
+                width: 200.0,
+                height: 200.0,
+                z_index: 2,
+            }) else {
+                return Err(TestCaseError::fail("f2 create failed"));
+            };
+            let Ok(f3_op) = c3.dispatch(&Command::CreateNode {
+                kind: NodeKind::Frame,
+                x: 40.0,
+                y: 40.0,
+                width: 150.0,
+                height: 150.0,
+                z_index: 3,
+            }) else {
+                return Err(TestCaseError::fail("f3 create failed"));
+            };
+
+            let (OpPayload::CreateNode { id: f1, .. }, OpPayload::CreateNode { id: f2, .. }, OpPayload::CreateNode { id: f3, .. }) =
+                (&f1_op.payload, &f2_op.payload, &f3_op.payload) else {
+                return Err(TestCaseError::fail("unexpected payload"));
+            };
+            let (f1, f2, f3) = (*f1, *f2, *f3);
+
+            // Sync frames so all three clients attempt a concurrent 3-node cycle:
+            // f1 -> f2, f2 -> f3, f3 -> f1.
+            for doc in [&mut c1, &mut c2, &mut c3] {
+                prop_assert!(doc.apply_op(&f1_op).is_ok());
+                prop_assert!(doc.apply_op(&f2_op).is_ok());
+                prop_assert!(doc.apply_op(&f3_op).is_ok());
+            }
+
+            let Ok(r1) = c1.dispatch(&Command::ReparentNode {
+                id: f1,
+                parent: Some(f2),
+                order: FractionalOrder::from_z_index(1),
+            }) else {
+                return Err(TestCaseError::fail("r1 failed"));
+            };
+            let Ok(r2) = c2.dispatch(&Command::ReparentNode {
+                id: f2,
+                parent: Some(f3),
+                order: FractionalOrder::from_z_index(2),
+            }) else {
+                return Err(TestCaseError::fail("r2 failed"));
+            };
+            let Ok(r3) = c3.dispatch(&Command::ReparentNode {
+                id: f3,
+                parent: Some(f1),
+                order: FractionalOrder::from_z_index(3),
+            }) else {
+                return Err(TestCaseError::fail("r3 failed"));
+            };
+
+            let base_ops = vec![f1_op, f2_op, f3_op, r1, r2, r3];
+            let mut rng = SeededRng::new(seed);
+            let mut replica_a = Document::new(ClientId(10));
+            let mut replica_b = Document::new(ClientId(11));
+
+            let mut order_a = base_ops.clone();
+            while !order_a.is_empty() {
+                let idx = rng.next_usize(order_a.len());
+                let op = order_a.swap_remove(idx);
+                prop_assert!(replica_a.apply_op(&op).is_ok());
+                prop_assert!(replica_a.scene.is_acyclic());
+            }
+
+            let mut order_b = base_ops;
+            while !order_b.is_empty() {
+                let idx = rng.next_usize(order_b.len());
+                let op = order_b.swap_remove(idx);
+                prop_assert!(replica_b.apply_op(&op).is_ok());
+                prop_assert!(replica_b.scene.is_acyclic());
+            }
+
+            prop_assert_eq!(replica_a.state_hash(), replica_b.state_hash());
+            prop_assert_eq!(replica_a.scene.visible_nodes(), replica_b.scene.visible_nodes());
         }
 
         #[test]

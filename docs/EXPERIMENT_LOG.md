@@ -204,6 +204,21 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 016 — `T007` (`F1.1`): Hierarchical Scene Tree, Fractional Z-Order, & Cycle-Free Reparenting
+- **Status**: Verified & committed (`T007` PASS, attempt 1/3)
+- **Goal**: Add base-62 fractional z-order keys (`FractionalOrder`), hierarchical LWW `parent`/`order` registers on `NodeRecord`, deterministic cycle-breaking `SceneGraph::effective_parent`, DFS pre-order `visible_nodes()`, `Command::ReparentNode` / `OpPayload::ReparentNode`, and `proptest`/DST/TLA+ proofs for concurrent reparenting.
+- **Verification Run**:
+  - `zsh -lc 'make check'` (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python3 scripts/factory_check.py --run-gates`)
+  - `cargo test -p canvas-core` (8/8 passed, including `fractional_order_bisection_preserves_strict_order`, `effective_parent_breaks_cycles_deterministically`, `reparent_node_into_frame_and_fractional_ordering`, `concurrent_and_out_of_order_reparent_converges_cycle_free`)
+  - `cargo test -p verify-harness` (8/8 passed, including `prop_fractional_order_between_is_strict`, `prop_concurrent_reparent_never_cycles_and_converges`, `prop_reparent_permutations_always_acyclic_and_convergent`)
+  - `cargo test -p canvas-wasm` (3/3), `cargo test -p collab-server` (3+4/7), `wasm-pack build`, `node web/tests/contract/wasm_contract.mjs`, `node web/tests/contract/sync_contract.mjs`, `eslint .`, `tsc --noEmit`, `vite build`, and `bash scripts/run_bombadil_smoke.sh` (all passed; TLC skipped due to no Java/`TLA2TOOLS_JAR`, structural TLA+ check passed)
+- **What Verification Caught / Observed**:
+  - `make check` passed on attempt 1 with `0` catches (`[]`). Verified that `FractionalOrder` disallows trailing `'0'` at both `parse` and `apply_op`, `Document::state_hash()` includes `parent` and `order` stamps/values, and `SceneGraph::effective_parent` breaks any concurrent raw parent cycle at the unique minimum `(parent.stamp, node_id)`.
+- **How We Improved**:
+  - Implemented cycle-free hierarchical parenting and arbitrary-precision base-62 fractional ordering in `canvas-core`, added multi-client DST & permutation proofs in `verify-harness`, extended `spec/formal/crdt_sync.tla` with `AcyclicParents`/`EffectiveParent`, and registered `F1.1` in `factory/feature_map.json`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

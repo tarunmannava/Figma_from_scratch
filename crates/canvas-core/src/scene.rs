@@ -1,11 +1,146 @@
-//! Deterministic scene graph model and LWW register primitives.
+//! Deterministic scene graph model, fractional z-order, and LWW register primitives.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::{Rect, Vec2};
 use crate::ids::{NodeId, OpId};
+
+const ORDER_ALPHABET: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const MAX_ORDER_KEY_LEN: usize = 4096;
+
+/// Deterministic lexicographically ordered fractional index key (`F1.1`).
+///
+/// Keys use ASCII base-62 digits (`0-9`, `A-Z`, `a-z`) and never end with `'0'`,
+/// ensuring a strictly intermediate key can always be synthesized between any
+/// two distinct keys without floating-point precision exhaustion.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct FractionalOrder(String);
+
+impl Default for FractionalOrder {
+    fn default() -> Self {
+        Self::default_root()
+    }
+}
+
+impl FractionalOrder {
+    /// Returns the canonical midpoint fractional key (`"V"`).
+    #[must_use]
+    pub fn default_root() -> Self {
+        Self("V".to_string())
+    }
+
+    /// Validates and constructs a [`FractionalOrder`] from a raw base-62 string.
+    ///
+    /// Rejects empty strings, strings exceeding the length cap, non-base-62 bytes,
+    /// and strings ending with `'0'` (which would violate open-ended bisection).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let bytes = raw.as_bytes();
+        if bytes.is_empty() || bytes.len() > MAX_ORDER_KEY_LEN {
+            return None;
+        }
+        if bytes.last() == Some(&b'0') {
+            return None;
+        }
+        if bytes.iter().all(|&b| digit_index(b).is_some()) {
+            Some(Self(raw.to_string()))
+        } else {
+            None
+        }
+    }
+
+    /// Maps an integer `z_index` deterministically into a monotonically ordered [`FractionalOrder`].
+    #[must_use]
+    pub fn from_z_index(z_index: i64) -> Self {
+        let unsigned = u64::from_be_bytes(z_index.to_be_bytes());
+        let flipped = unsigned ^ (1u64 << 63);
+        Self(format!("{flipped:016x}V"))
+    }
+
+    /// Returns the underlying string slice.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Synthesizes a key strictly between `before` and `after` (`before < key < after`).
+    ///
+    /// Returns `None` if `before >= after` or if either key is malformed.
+    #[must_use]
+    pub fn between(before: Option<&Self>, after: Option<&Self>) -> Option<Self> {
+        if let (Some(a), Some(b)) = (before, after) {
+            if a >= b {
+                return None;
+            }
+        }
+        if before.is_none() && after.is_none() {
+            return Some(Self::default_root());
+        }
+
+        let a_bytes = before.map_or(&[][..], |k| k.0.as_bytes());
+        let b_bytes = after.map(|k| k.0.as_bytes());
+        if let Some(a) = before {
+            Self::parse(a.as_str())?;
+        }
+        if let Some(b) = after {
+            Self::parse(b.as_str())?;
+        }
+
+        let mut out = Vec::new();
+        let mut idx = 0usize;
+        let mut unbounded_above = b_bytes.is_none();
+
+        loop {
+            if out.len() >= MAX_ORDER_KEY_LEN {
+                return None;
+            }
+            let da = if idx < a_bytes.len() {
+                digit_index(a_bytes[idx])?
+            } else {
+                0
+            };
+            let db = if unbounded_above {
+                ORDER_ALPHABET.len()
+            } else if let Some(b) = b_bytes {
+                if idx < b.len() {
+                    digit_index(b[idx])?
+                } else {
+                    return None;
+                }
+            } else {
+                ORDER_ALPHABET.len()
+            };
+
+            if da == db {
+                out.push(ORDER_ALPHABET[da]);
+                idx += 1;
+                continue;
+            }
+            if db.saturating_sub(da) > 1 {
+                let mid = usize::midpoint(da, db);
+                out.push(ORDER_ALPHABET[mid]);
+                break;
+            }
+            out.push(ORDER_ALPHABET[da]);
+            unbounded_above = true;
+            idx += 1;
+        }
+
+        let raw = String::from_utf8(out).ok()?;
+        Self::parse(&raw)
+    }
+}
+
+const fn digit_index(byte: u8) -> Option<usize> {
+    match byte {
+        b'0'..=b'9' => Some((byte - b'0') as usize),
+        b'A'..=b'Z' => Some(10 + (byte - b'A') as usize),
+        b'a'..=b'z' => Some(36 + (byte - b'a') as usize),
+        _ => None,
+    }
+}
 
 /// Last-Write-Wins register keyed by total-ordered [`OpId`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,6 +149,12 @@ pub struct Lww<T> {
     pub stamp: Option<OpId>,
     /// Current register value.
     pub value: T,
+}
+
+impl<T: Default> Default for Lww<T> {
+    fn default() -> Self {
+        Self::new(T::default())
+    }
 }
 
 impl<T> Lww<T> {
@@ -65,12 +206,18 @@ pub struct NodeRecord {
     pub size: Lww<[f64; 2]>,
     /// Deterministic paint order key.
     pub z_index: Lww<i64>,
+    /// Raw CRDT parent frame register (`None` = canvas root).
+    #[serde(default)]
+    pub parent: Lww<Option<NodeId>>,
+    /// Deterministic fractional z-order among siblings.
+    #[serde(default)]
+    pub order: Lww<FractionalOrder>,
 }
 
 impl NodeRecord {
     /// Creates an empty placeholder record for out-of-order convergence.
     #[must_use]
-    pub const fn placeholder(id: NodeId) -> Self {
+    pub fn placeholder(id: NodeId) -> Self {
         Self {
             id,
             created_at: None,
@@ -79,6 +226,8 @@ impl NodeRecord {
             position: Lww::new([0.0, 0.0]),
             size: Lww::new([100.0, 100.0]),
             z_index: Lww::new(0),
+            parent: Lww::new(None),
+            order: Lww::new(FractionalOrder::from_z_index(0)),
         }
     }
 
@@ -115,6 +264,10 @@ pub struct VisibleNode {
     pub bounds: Rect,
     /// Paint order key.
     pub z_index: i64,
+    /// Cycle-free effective parent frame (`None` = canvas root).
+    pub parent: Option<NodeId>,
+    /// Deterministic fractional order key among siblings.
+    pub order: FractionalOrder,
 }
 
 /// Ordered scene graph backed by [`BTreeMap`] for deterministic iteration.
@@ -125,22 +278,157 @@ pub struct SceneGraph {
 }
 
 impl SceneGraph {
-    /// Returns visible nodes sorted deterministically by `(z_index, id)`.
+    fn raw_valid_parent(&self, id: NodeId) -> Option<NodeId> {
+        let node = self.nodes.get(&id)?;
+        if !node.is_visible() {
+            return None;
+        }
+        let parent_id = node.parent.value?;
+        if parent_id == id {
+            return None;
+        }
+        let parent_rec = self.nodes.get(&parent_id)?;
+        if !parent_rec.is_visible() || parent_rec.kind.value != NodeKind::Frame {
+            return None;
+        }
+        Some(parent_id)
+    }
+
+    /// Resolves the deterministic, cycle-free effective parent frame of `id`.
+    ///
+    /// If concurrent reparenting creates a cycle in the raw LWW parent pointers,
+    /// the unique edge in the cycle with the minimum `(parent.stamp, node_id)` is
+    /// broken deterministically to `None` (root). Because `Lww` registers converge
+    /// independently of op arrival order, every replica resolves the exact same tree.
     #[must_use]
-    pub fn visible_nodes(&self) -> Vec<VisibleNode> {
+    pub fn effective_parent(&self, id: NodeId) -> Option<NodeId> {
+        let direct_parent = self.raw_valid_parent(id)?;
+        let mut visited = BTreeSet::new();
+        let mut trail = Vec::new();
+        let mut curr = id;
+
+        loop {
+            if !visited.insert(curr) {
+                let cycle_start = trail.iter().position(|&n| n == curr)?;
+                let cycle_nodes = &trail[cycle_start..];
+                if cycle_nodes.contains(&id) {
+                    let min_node = cycle_nodes.iter().copied().min_by_key(|nid| {
+                        let stamp = self.nodes.get(nid).and_then(|r| r.parent.stamp);
+                        (stamp, *nid)
+                    })?;
+                    if min_node == id {
+                        return None;
+                    }
+                }
+                return Some(direct_parent);
+            }
+            trail.push(curr);
+            match self.raw_valid_parent(curr) {
+                Some(next) => curr = next,
+                None => return Some(direct_parent),
+            }
+        }
+    }
+
+    /// Returns the ordered list of ancestor frame IDs from direct parent up to root.
+    #[must_use]
+    pub fn ancestors(&self, id: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        seen.insert(id);
+        let mut curr = id;
+        while let Some(parent) = self.effective_parent(curr) {
+            if !seen.insert(parent) {
+                break;
+            }
+            out.push(parent);
+            curr = parent;
+        }
+        out
+    }
+
+    /// Returns `true` if `potential_ancestor` is an effective ancestor of `node`.
+    #[must_use]
+    pub fn is_ancestor(&self, potential_ancestor: NodeId, node: NodeId) -> bool {
+        self.ancestors(node).contains(&potential_ancestor)
+    }
+
+    /// Returns `true` iff every visible node's effective parent chain is cycle-free.
+    #[must_use]
+    pub fn is_acyclic(&self) -> bool {
+        for (&id, rec) in &self.nodes {
+            if !rec.is_visible() {
+                continue;
+            }
+            let mut seen = BTreeSet::new();
+            let mut curr = id;
+            while let Some(parent) = self.effective_parent(curr) {
+                if !seen.insert(curr) {
+                    return false;
+                }
+                if parent == id || seen.contains(&parent) {
+                    return false;
+                }
+                curr = parent;
+            }
+        }
+        true
+    }
+
+    /// Returns direct visible children of `parent` (`None` = root) sorted by `(order, id)`.
+    #[must_use]
+    pub fn children_of(&self, parent: Option<NodeId>) -> Vec<VisibleNode> {
         let mut items: Vec<VisibleNode> = self
             .nodes
             .values()
             .filter(|n| n.is_visible())
-            .map(|n| VisibleNode {
+            .filter_map(|n| {
+                let eff_parent = self.effective_parent(n.id);
+                if eff_parent == parent {
+                    Some(VisibleNode {
+                        id: n.id,
+                        kind: n.kind.value,
+                        bounds: n.bounds(),
+                        z_index: n.z_index.value,
+                        parent: eff_parent,
+                        order: n.order.value.clone(),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        items.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+        items
+    }
+
+    /// Returns visible nodes in deterministic DFS pre-order sorted by `(order, id)` at each level.
+    #[must_use]
+    pub fn visible_nodes(&self) -> Vec<VisibleNode> {
+        let mut buckets: BTreeMap<Option<NodeId>, Vec<VisibleNode>> = BTreeMap::new();
+        let mut visible_count = 0usize;
+
+        for n in self.nodes.values().filter(|n| n.is_visible()) {
+            visible_count += 1;
+            let eff_parent = self.effective_parent(n.id);
+            buckets.entry(eff_parent).or_default().push(VisibleNode {
                 id: n.id,
                 kind: n.kind.value,
                 bounds: n.bounds(),
                 z_index: n.z_index.value,
-            })
-            .collect();
-        items.sort_by(|a, b| a.z_index.cmp(&b.z_index).then_with(|| a.id.cmp(&b.id)));
-        items
+                parent: eff_parent,
+                order: n.order.value.clone(),
+            });
+        }
+
+        for children in buckets.values_mut() {
+            children.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+        }
+
+        let mut out = Vec::with_capacity(visible_count);
+        let mut emitted = BTreeSet::new();
+        collect_subtree(None, &buckets, &mut emitted, &mut out);
+        out
     }
 
     /// Returns the topmost visible node containing `world_point`, if any.
@@ -151,5 +439,115 @@ impl SceneGraph {
             .rev()
             .find(|node| node.bounds.contains(world_point))
             .map(|node| node.id)
+    }
+}
+
+fn collect_subtree(
+    parent: Option<NodeId>,
+    buckets: &BTreeMap<Option<NodeId>, Vec<VisibleNode>>,
+    emitted: &mut BTreeSet<NodeId>,
+    out: &mut Vec<VisibleNode>,
+) {
+    if let Some(children) = buckets.get(&parent) {
+        for child in children {
+            if emitted.insert(child.id) {
+                let child_id = child.id;
+                out.push(child.clone());
+                collect_subtree(Some(child_id), buckets, emitted, out);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::{ClientId, LamportClock};
+
+    #[test]
+    fn fractional_order_bisection_preserves_strict_order() {
+        let z_neg = FractionalOrder::from_z_index(-5);
+        let z_zero = FractionalOrder::from_z_index(0);
+        let z_pos = FractionalOrder::from_z_index(5);
+        assert!(z_neg < z_zero);
+        assert!(z_zero < z_pos);
+
+        let mid_root = FractionalOrder::between(None, None);
+        assert!(mid_root.is_some());
+
+        let Some(a) = FractionalOrder::parse("a") else {
+            return;
+        };
+        let Some(b) = FractionalOrder::parse("a1") else {
+            return;
+        };
+        let mid = FractionalOrder::between(Some(&a), Some(&b));
+        assert!(mid.is_some());
+        if let Some(m) = mid {
+            assert!(a < m && m < b);
+        }
+
+        // Repeated 100x left bisection never exhausts precision or produces trailing '0'.
+        let Some(mut cursor) = FractionalOrder::parse("1") else {
+            return;
+        };
+        for _ in 0..100 {
+            let left = FractionalOrder::between(None, Some(&cursor));
+            assert!(left.is_some());
+            if let Some(l) = left {
+                assert!(l < cursor);
+                assert!(FractionalOrder::parse(l.as_str()).is_some());
+                cursor = l;
+            }
+        }
+
+        // Invalid ranges and trailing '0' keys are rejected.
+        assert!(FractionalOrder::parse("abc0").is_none());
+        assert!(FractionalOrder::parse("").is_none());
+        assert!(FractionalOrder::between(Some(&z_pos), Some(&z_neg)).is_none());
+    }
+
+    #[test]
+    fn effective_parent_breaks_cycles_deterministically() {
+        let id1 = NodeId {
+            client: ClientId(1),
+            seq: 1,
+        };
+        let id2 = NodeId {
+            client: ClientId(1),
+            seq: 2,
+        };
+        let id3 = NodeId {
+            client: ClientId(1),
+            seq: 3,
+        };
+        let op1 = OpId {
+            clock: LamportClock(1),
+            client: ClientId(1),
+        };
+        let op2 = OpId {
+            clock: LamportClock(2),
+            client: ClientId(2),
+        };
+        let op3 = OpId {
+            clock: LamportClock(3),
+            client: ClientId(3),
+        };
+
+        let mut scene = SceneGraph::default();
+        for (id, parent, stamp) in [(id1, id2, op1), (id2, id3, op2), (id3, id1, op3)] {
+            let mut rec = NodeRecord::placeholder(id);
+            rec.created_at = Some(op1);
+            rec.kind.merge(op1, NodeKind::Frame);
+            rec.parent.merge(stamp, Some(parent));
+            scene.nodes.insert(id, rec);
+        }
+
+        assert!(scene.is_acyclic());
+        // `id1` has the oldest stamp `op1`, so its parent edge breaks to root (`None`).
+        assert_eq!(scene.effective_parent(id1), None);
+        assert_eq!(scene.effective_parent(id2), Some(id3));
+        assert_eq!(scene.effective_parent(id3), Some(id1));
+        assert_eq!(scene.visible_nodes().len(), 3);
     }
 }

@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 2 — Live Server Sync, Scene Tree, & Undo/Redo",
   "max_critic_retries": 3,
-  "tasks_since_retro": 1,
+  "tasks_since_retro": 2,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -28,7 +28,7 @@
       "id": "T007",
       "feature_id": "F1.1",
       "title": "Hierarchical parent/child scene tree, fractional z-order, & cycle-free reparenting",
-      "status": "todo",
+      "status": "done",
       "retry_count": 0,
       "files_scope": [
         "crates/canvas-core/src/scene.rs",
