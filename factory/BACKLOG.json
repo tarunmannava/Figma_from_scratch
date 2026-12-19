@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 9 — Verification Debt: make every live check pass for the right reason",
   "max_critic_retries": 3,
-  "tasks_since_retro": 3,
+  "tasks_since_retro": 4,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -205,8 +205,8 @@
       "id": "T039",
       "feature_id": "F2.1",
       "title": "Clicking Connect while already connected or Saving disposes sync and flips SaveStatus to SaveError",
-      "status": "todo",
-      "retry_count": 0,
+      "status": "done",
+      "retry_count": 1,
       "escaped_from": "T013",
       "files_scope": [
         "web/src/ui/app.ts",

@@ -787,6 +787,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 055 — Prevent Redundant Connect from Disposing Active Sync (T039, escaped from T013)
+- **Status**: Critic PASS on retry 1. `make check` green, including full Bombadil.
+- **Goal**: Stop clicking **Connect** for the same server URL and token while connected, connecting, or `Saving` from tearing down `CollabSyncClient` and flipping `SaveStatus` to `SaveError`.
+- **Verification Run**:
+  - `make prove TASK=T039`: `web/tests/bombadil/canvas.spec.ts::collabConnectProbe` (`red=fail` with `Connect must not corrupt SaveStatus ('Saving' -> 'SaveError')`, `green=pass`).
+  - `make check` green.
+- **What Verification Caught / Observed**:
+  - Critic retry 0 **FAIL**: URL comparison in `web/src/ui/app.ts` lacked trailing-slash normalization matching `CollabSyncClient::normalizeBaseUrl`, and `collabConnectProbe` silently skipped its regression assertions if `collab-server` was unreachable (`if (connected)`).
+- **How We Improved**:
+  - Normalized `syncUrl` and input URL via `normalizeCollabUrl` (`raw.trim().replace(/\/+$/, "")`) before guarding redundant Connect clicks while `connected`, `connecting`, or `Saving`, while preserving reconnect on URL/token changes.
+  - Hardened `collabConnectProbe` to fail when not connected or `#btn-save` is missing, test a trailing-slash URL, and assert both `save-status` stability and `collab-status === "connected"`.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

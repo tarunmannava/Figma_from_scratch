@@ -1,0 +1,24 @@
+{
+  "task": "T039",
+  "base": "7ebbf0196db63d01c29b76a7584797bd2810c702",
+  "impl_files": [
+    "web/src/ui/app.ts"
+  ],
+  "proof_files": [
+    "web/tests/bombadil/canvas.spec.ts"
+  ],
+  "scope_non_proof_changed": [
+    "web/src/ui/app.ts"
+  ],
+  "file_hashes": {
+    "web/src/ui/app.ts": "340a8435f872787766dccfad63f6a3bf95c9a82bb25d28ce712d73a2938c8834",
+    "web/tests/bombadil/canvas.spec.ts": "c0ed6c34c248485dad3d64044e91bf1d128e5b0a33d366b9b7d0db446b685cfa"
+  },
+  "proofs": [
+    {
+      "proof": "web/tests/bombadil/canvas.spec.ts::collabConnectProbe",
+      "red": "fail",
+      "green": "pass"
+    }
+  ]
+}

@@ -48,6 +48,9 @@ export function mountCanvasApp(
     (queryServer.length > 0 && queryToken.length > 0
       ? new CollabSyncClient(bridge, { baseUrl: queryServer, token: queryToken })
       : null);
+  const normalizeCollabUrl = (raw: string): string => raw.trim().replace(/\/+$/, "");
+  let syncUrl = normalizeCollabUrl(queryServer);
+  let syncToken = queryToken;
 
   const cameras = new Map<string, Camera>();
   const selectedIds = new Map<string, NodeId | null>();
@@ -456,10 +459,24 @@ export function mountCanvasApp(
         }
         return;
       }
+      const normalizedUrl = normalizeCollabUrl(url);
+      const activeSnap = bridge.snapshot().activeProject;
+      if (sync && syncUrl === normalizedUrl && syncToken === token) {
+        const connState = sync.getConnectionState(activeSnap.id);
+        if (
+          connState === "connected" ||
+          connState === "connecting" ||
+          activeSnap.save_status === "Saving"
+        ) {
+          return;
+        }
+      }
       try {
         sync?.dispose();
-        sync = new CollabSyncClient(bridge, { baseUrl: url, token });
-        attachSync(sync, bridge.snapshot().activeProject.id);
+        sync = new CollabSyncClient(bridge, { baseUrl: normalizedUrl, token });
+        syncUrl = normalizedUrl;
+        syncToken = token;
+        attachSync(sync, activeSnap.id);
         redraw();
       } catch {
         if (collabStatusEl instanceof HTMLElement) {

@@ -260,7 +260,7 @@ const zoomControlsGesture = checkedAction("zoomControlsGesture", async (document
   }
 });
 
-const collabConnectProbe = checkedAction("collabConnectProbe", async (document) => {
+const collabConnectProbe = checkedAction("collabConnectProbe", async (document, window) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
   if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
@@ -281,12 +281,53 @@ const collabConnectProbe = checkedAction("collabConnectProbe", async (document) 
   const tokenInput = document.getElementById("collab-token");
   const connectBtn = document.getElementById("btn-collab-connect");
   const saveStatus = document.getElementById("save-status");
-  if (!urlInput || !tokenInput || !connectBtn || !saveStatus) return;
+  if (
+    !(urlInput instanceof HTMLInputElement) ||
+    !(tokenInput instanceof HTMLInputElement) ||
+    !(connectBtn instanceof HTMLElement) ||
+    !(saveStatus instanceof HTMLElement)
+  ) {
+    throw new Error("Collab controls and SaveStatus must exist");
+  }
   const before = saveStatus.textContent ?? "";
   connectBtn.click();
   const after = saveStatus.textContent ?? "";
   if (after !== before) {
     throw new Error(`Connect must not corrupt SaveStatus ('${before}' -> '${after}')`);
+  }
+  // Regression check (T039): clicking Connect again for the same endpoint while
+  // connected or Saving must not dispose the active sync client or flip to SaveError.
+  urlInput.value = "http://127.0.0.1:8787";
+  tokenInput.value = "ffs-bombadil-alice";
+  connectBtn.click();
+  const connected = await waitUntil(
+    window,
+    () => (document.getElementById("collab-status")?.textContent ?? "").trim() === "connected",
+  );
+  if (!connected) {
+    const status = document.getElementById("collab-status")?.textContent ?? "";
+    throw new Error(`Expected collab-status to reach 'connected', got '${status}'`);
+  }
+  const saveBtn = document.getElementById("btn-save");
+  if (!(saveBtn instanceof HTMLElement)) {
+    throw new Error("Save button must exist for T039 reconnect regression check");
+  }
+  saveBtn.click();
+  // Use a trailing slash to verify URL normalization matches CollabSyncClient.
+  urlInput.value = "http://127.0.0.1:8787/";
+  const statusBeforeReconnect = document.getElementById("save-status")?.textContent ?? "";
+  connectBtn.click();
+  const statusAfterReconnect = document.getElementById("save-status")?.textContent ?? "";
+  if (statusAfterReconnect !== statusBeforeReconnect) {
+    throw new Error(
+      `Connect must not corrupt SaveStatus ('${statusBeforeReconnect}' -> '${statusAfterReconnect}')`,
+    );
+  }
+  const collabAfterReconnect = (document.getElementById("collab-status")?.textContent ?? "").trim();
+  if (collabAfterReconnect !== "connected") {
+    throw new Error(
+      `Redundant Connect must keep collab-status 'connected', got '${collabAfterReconnect}'`,
+    );
   }
 });
 
