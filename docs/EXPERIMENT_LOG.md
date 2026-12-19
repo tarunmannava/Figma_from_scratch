@@ -773,6 +773,20 @@ Tracks each incremental change toward the 30-day multiplayer canvas tool: what w
 
 ---
 
+## Entry 054 — State-Dependent fillStrokeGesture Preconditions (T037)
+- **Status**: Critic PASS on retry 1. `make check` green, including full Bombadil.
+- **Goal**: Replace silent skips in `fillStrokeGesture` with explicit visibility/selection preconditions and verify Fill (`#112233`) and Stroke (`#abcdef`) persist on the same selected node.
+- **Verification Run**:
+  - Retry 0 **FAIL**: unrelated `T039` collab-connect edit was present in `web/src/ui/app.ts`, causing `make prove TASK=T037` to run `red=pass green=pass` instead of `red=skipped`.
+  - Retry 1 **PASS**: `make prove TASK=T037` on clean diff (`red=skipped`, `green=pass`); Critic mutation (`SetFill` hardcoded to `#000000` in `web/src/ui/app.ts`) caught with `Expected Fill inspector to show #112233, got '#000000'`; 3 consecutive full `bash scripts/run_bombadil_smoke.sh` runs green; `make check` green.
+- **What Verification Caught / Observed**:
+  - Stale-element and silent-skip guards previously masked failures when Fill/Stroke controls were missing or detached after DOM rebuilds.
+  - Unrelated in-flight edits inside a task's `files_scope` break test-only proof classification in `prove_task.py`; `T039` stays queued separately in `hotfixes`.
+- **How We Improved**:
+  - `fillStrokeGesture` now asserts editor visibility, visible `+ Rectangle`, layer count increment, newly selected node id, live re-queried inspector inputs across both `change` events, and exact `#112233` / `#abcdef` values on the same node.
+
+---
+
 ## Template for Future Entries
 ```markdown
 ## Entry NNN — <Short Title>

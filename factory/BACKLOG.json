@@ -2,7 +2,7 @@
   "version": 1,
   "active_sprint": "Sprint 9 — Verification Debt: make every live check pass for the right reason",
   "max_critic_retries": 3,
-  "tasks_since_retro": 2,
+  "tasks_since_retro": 3,
   "retro_every_n_tasks": 5,
   "tasks": [
     {
@@ -63,8 +63,8 @@
       "id": "T037",
       "feature_id": "F3.1",
       "title": "State-dependent fillStrokeGesture: assert its own preconditions instead of skipping",
-      "status": "todo",
-      "retry_count": 0,
+      "status": "done",
+      "retry_count": 1,
       "files_scope": [
         "web/src/ui/app.ts",
         "web/tests/bombadil/canvas.spec.ts"
@@ -198,6 +198,24 @@
         {
           "criterion": "A DST in verify-harness with two sessions of one user creating nodes concurrently before syncing converges to the same state_hash with every created node present",
           "proof": "crates/verify-harness/src/lib.rs::dst_same_user_two_sessions_concurrent_creates_converge"
+        }
+      ]
+    },
+    {
+      "id": "T039",
+      "feature_id": "F2.1",
+      "title": "Clicking Connect while already connected or Saving disposes sync and flips SaveStatus to SaveError",
+      "status": "todo",
+      "retry_count": 0,
+      "escaped_from": "T013",
+      "files_scope": [
+        "web/src/ui/app.ts",
+        "web/tests/bombadil/canvas.spec.ts"
+      ],
+      "acceptance_criteria": [
+        {
+          "criterion": "Bombadil collabConnectProbe clicking the visible Connect button while connected to the same URL and token or while visible SaveStatus is Saving does not tear down sync or flip SaveStatus to SaveError",
+          "proof": "web/tests/bombadil/canvas.spec.ts::collabConnectProbe"
         }
       ]
     }

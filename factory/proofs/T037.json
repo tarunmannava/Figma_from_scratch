@@ -1,0 +1,19 @@
+{
+  "task": "T037",
+  "base": "7b0839ecae7684a72cb829c0c62677c7d68e471e",
+  "impl_files": [],
+  "proof_files": [
+    "web/tests/bombadil/canvas.spec.ts"
+  ],
+  "scope_non_proof_changed": [],
+  "file_hashes": {
+    "web/tests/bombadil/canvas.spec.ts": "7668cf52b8888de79b421372a3b99c919391d0d34c8f56c70fefe1526e620b56"
+  },
+  "proofs": [
+    {
+      "proof": "web/tests/bombadil/canvas.spec.ts::fillStrokeGesture",
+      "red": "skipped",
+      "green": "pass"
+    }
+  ]
+}

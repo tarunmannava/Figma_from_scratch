@@ -718,26 +718,78 @@ const composeScreenGesture = checkedAction("composeScreenGesture", async (docume
 const fillStrokeGesture = checkedAction("fillStrokeGesture", async (document) => {
   const hub = document.getElementById("projects-hub");
   const openBtn = document.getElementById("btn-open-project");
-  if (hub instanceof HTMLElement && !hub.hidden && openBtn instanceof HTMLElement) {
+  if (hub instanceof HTMLElement && !hub.hidden) {
+    if (!(openBtn instanceof HTMLElement) || openBtn.offsetWidth <= 0) {
+      throw new Error("Hub Open button must be visible to reach the editor");
+    }
     openBtn.click();
+  }
+  const editor = document.getElementById("editor-workbench");
+  if (!(editor instanceof HTMLElement) || editor.hidden || editor.offsetWidth <= 0) {
+    throw new Error("Editor workbench must be visible before setting fill/stroke");
   }
   openInsertMenu(document);
   const rectBtn = document.getElementById("btn-rect");
-  if (rectBtn instanceof HTMLElement) {
-    rectBtn.click();
+  if (!(rectBtn instanceof HTMLElement) || rectBtn.offsetWidth <= 0) {
+    throw new Error("+ Rectangle toolbar button must be visible");
+  }
+  const beforeSelected = selectedLayerKey(document);
+  const beforeCount = document.querySelectorAll("#layers-list .layer-item").length;
+  rectBtn.click();
+  const afterCount = document.querySelectorAll("#layers-list .layer-item").length;
+  const targetNode = selectedLayerKey(document);
+  if (afterCount !== beforeCount + 1) {
+    throw new Error(
+      `Expected + Rectangle to add a layer (${beforeCount} -> ${afterCount})`,
+    );
+  }
+  if (!targetNode || targetNode === beforeSelected) {
+    throw new Error(
+      `Expected the new rectangle to be selected (before='${beforeSelected}', after='${targetNode}')`,
+    );
   }
   const fill = document.getElementById("inspector-fill");
-  const stroke = document.getElementById("inspector-stroke");
+  const strokeBefore = document.getElementById("inspector-stroke");
   if (!(fill instanceof HTMLInputElement) || fill.offsetWidth <= 0) {
     throw new Error("Fill inspector control must be visible");
   }
-  if (!(stroke instanceof HTMLInputElement) || stroke.offsetWidth <= 0) {
+  if (!(strokeBefore instanceof HTMLInputElement) || strokeBefore.offsetWidth <= 0) {
     throw new Error("Stroke inspector control must be visible");
   }
   fill.value = "#112233";
   fill.dispatchEvent(new Event("change", { bubbles: true }));
+  const nodeAfterFill = selectedLayerKey(document);
+  if (nodeAfterFill !== targetNode) {
+    throw new Error(
+      `Expected selection to stay on '${targetNode}' after Fill change, got '${nodeAfterFill}'`,
+    );
+  }
+  const stroke = document.getElementById("inspector-stroke");
+  if (!(stroke instanceof HTMLInputElement) || stroke.offsetWidth <= 0) {
+    throw new Error("Stroke inspector control must remain visible after Fill change");
+  }
   stroke.value = "#abcdef";
   stroke.dispatchEvent(new Event("change", { bubbles: true }));
+  const nodeAfterStroke = selectedLayerKey(document);
+  if (nodeAfterStroke !== targetNode) {
+    throw new Error(
+      `Expected selection to stay on '${targetNode}' after Stroke change, got '${nodeAfterStroke}'`,
+    );
+  }
+  const fillAfter = document.getElementById("inspector-fill");
+  const strokeAfter = document.getElementById("inspector-stroke");
+  if (!(fillAfter instanceof HTMLInputElement) || fillAfter.offsetWidth <= 0) {
+    throw new Error("Fill inspector control must remain visible after Stroke change");
+  }
+  if (!(strokeAfter instanceof HTMLInputElement) || strokeAfter.offsetWidth <= 0) {
+    throw new Error("Stroke inspector control must remain visible after Stroke change");
+  }
+  if (fillAfter.value.toLowerCase() !== "#112233") {
+    throw new Error(`Expected Fill inspector to show #112233, got '${fillAfter.value}'`);
+  }
+  if (strokeAfter.value.toLowerCase() !== "#abcdef") {
+    throw new Error(`Expected Stroke inspector to show #abcdef, got '${strokeAfter.value}'`);
+  }
 });
 
 export const actions = weighted([
